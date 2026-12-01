@@ -1206,6 +1206,25 @@ namespace StackExchange.Redis
             return false;
         }
 
+        private int _lastReadOnlyCheckTicks;
+
+        /// <summary>A READONLY reply came back from this node; if we think it is a primary, re-read its role (at most once a second).</summary>
+        internal void OnReadOnlyReply()
+        {
+            if (isReplica || isDisposed) return;
+            var now = Environment.TickCount;
+            var last = Volatile.Read(ref _lastReadOnlyCheckTicks);
+            if (last != 0 && unchecked(now - last) < 1000) return;
+            if (Interlocked.CompareExchange(ref _lastReadOnlyCheckTicks, NudgeFromZeroTicks(now), last) != last) return;
+
+            // not just this node: if it was demoted, another one was presumably promoted, and a reconfigure
+            // does not re-read the role of a node it is already connected to
+            foreach (var server in Multiplexer.GetServerSnapshot())
+            {
+                if (server.ServerType != ServerType.Sentinel && server.IsConnected) server.CheckInfoReplication();
+            }
+        }
+
         private int lastInfoReplicationCheckTicks;
         internal volatile int ConfigCheckSeconds;
         [ThreadStatic]

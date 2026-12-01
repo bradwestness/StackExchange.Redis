@@ -310,6 +310,11 @@ namespace StackExchange.Redis
                 case RedisErrorKind.WrongPass:
                     bridge?.Multiplexer.SetAuthSuspect(new RedisServerException(errorKind, message.Flags, reader.GetOverview()));
                     break;
+                case RedisErrorKind.ReadOnly:
+                    // the node we routed a write to as a primary says it is a replica: re-read its role now
+                    // rather than waiting for the periodic check (ConfigCheckSeconds); see #3383
+                    bridge?.ServerEndPoint.OnReadOnlyReply();
+                    break;
             }
 
             var server = bridge?.ServerEndPoint;
