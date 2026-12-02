@@ -946,7 +946,9 @@ public class MaintenanceNotificationTests(ITestOutputHelper log)
         using (server)
         await using (conn)
         {
-            server.SetLatency(TimeSpan.FromSeconds(3)); // the in-process server answers one request at a time, so one slow command, not several
+            // the in-process server answers one request at a time, so one slow command, not several: and only PING, since
+            // a background INFO slowed as well would push the PING's reply past the cap and fail it
+            server.SetLatency(TimeSpan.FromSeconds(3), onlyFor: RedisCommand.PING);
             var db = conn.GetDatabase();
             var slow = db.PingAsync();
             Assert.True(await Poll.UntilAsync(() => conn.GetCounters().Interactive.SentItemsAwaitingResponse > 0), "the slow command should be in flight before MOVING arrives");

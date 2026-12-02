@@ -360,8 +360,6 @@ public abstract class PubSubKeyNotificationTests(ITestOutputHelper output, ITest
     {
         if (notification.KeyStartsWith(prefix)) // avoid problems with parallel SADD tests
         {
-            int currentCount = matchingEventCount.Increment();
-
             // get the key and check that we expected it
             var recvKey = notification.GetKey();
             Assert.True(observedCounts.TryGetValue(recvKey.ToString(), out var counter));
@@ -373,8 +371,12 @@ public abstract class PubSubKeyNotificationTests(ITestOutputHelper output, ITest
             Assert.Same(counter, viaAlt);
 #endif
 
-            // accounting...
-            if (counter.Increment() == 1)
+            // accounting: the key's count first, then the total. Multi-node notifications arrive on several reader
+            // threads at once, so counting the total first let the last event complete the run while another
+            // event, already in the total, had not yet counted its key - and the per-key check came up one short.
+            bool firstForKey = counter.Increment() == 1;
+            int currentCount = matchingEventCount.Increment();
+            if (firstForKey)
             {
                 Log($"Observed key: '{recvKey}' after {currentCount} events");
             }

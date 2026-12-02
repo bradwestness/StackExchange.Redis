@@ -501,14 +501,33 @@ public class InProcessTestServer : MemoryCacheRedisServer
     */
     // written by the test thread, read by the server's own thread(s): store as ticks so the read/write can
     // be made explicitly visible (a plain TimeSpan field can be missed indefinitely)
-    public void SetLatency(TimeSpan latency) => Volatile.Write(ref _latencyTicks, latency.Ticks);
+    public void SetLatency(TimeSpan latency)
+    {
+        Volatile.Write(ref _latencyCommand, AllCommands);
+        Volatile.Write(ref _latencyTicks, latency.Ticks);
+    }
+
+    /// <summary>
+    /// Holds the response to <paramref name="onlyFor"/> alone, so a test that needs exactly one slow command is not
+    /// thrown by the client's own background traffic (an <c>INFO</c>, a keep-alive): this server answers one request
+    /// at a time, so each delayed extra would push the command under test back by the full latency as well.
+    /// </summary>
+    internal void SetLatency(TimeSpan latency, RedisCommand onlyFor)
+    {
+        Volatile.Write(ref _latencyCommand, (int)onlyFor);
+        Volatile.Write(ref _latencyTicks, latency.Ticks);
+    }
 
     private long _latencyTicks;
+    private const int AllCommands = -1;
+    private int _latencyCommand = AllCommands;
 
     protected override ValueTask ClientPauseAsync(RedisClient client, in RedisRequest request)
     {
         var latency = TimeSpan.FromTicks(Volatile.Read(ref _latencyTicks));
-        if (latency > TimeSpan.Zero & request.KnownCommand != RedisCommand.QUIT)
+        var only = Volatile.Read(ref _latencyCommand);
+        if (latency > TimeSpan.Zero & request.KnownCommand != RedisCommand.QUIT
+            & (only == AllCommands | (int)request.KnownCommand == only))
         {
             Log($"[{client}] holding {request.Command} response by {latency.TotalMilliseconds}ms");
             return new(Task.Delay(latency));
