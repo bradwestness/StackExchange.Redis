@@ -1446,6 +1446,7 @@ namespace StackExchange.Redis
                     CheckManagedPrimariesDemoted();
                     CheckManagedReplicasDue(now);
                 }
+                ProcessRetiringSubscriptions();
 
                 var tmp = GetServerSnapshot();
                 int token = 0;
