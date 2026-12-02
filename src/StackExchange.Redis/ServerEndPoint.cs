@@ -1106,6 +1106,9 @@ namespace StackExchange.Redis
         /// most once per interval until something changes, which is what makes recovery eventual rather than
         /// lucky.
         /// </para>
+        /// <para>
+        /// Not under sentinel: there, the sentinel owner follows the topology (see the comment in the body).
+        /// </para>
         /// </remarks>
         internal void OnRepeatedConnectFailure(int consecutiveFailures)
         {
@@ -1113,6 +1116,13 @@ namespace StackExchange.Redis
 
             // nothing to learn about an endpoint we have already decided to let go of
             if ((unselectableReasons & UnselectableFlags.Retiring) != 0) return;
+
+            // Under sentinel, sentinel is what can say a node has gone, not a re-read of the endpoints we already hold;
+            // the sentinel owner's replica reconcile and primary recovery act on it. A re-read here would not merely be
+            // wasted: it dials this same dead node, so it holds the reconfigure gate for up to a connect timeout, and
+            // repeated every interval that starves the replica reconcile - which stands aside while the gate is held -
+            // so the dead replica is never retired.
+            if (Multiplexer.IsSentinelManaged) return;
 
             var interval = Math.Max(Multiplexer.RawConfig.ConfigCheckSeconds, 5) * 1000;
             var now = Environment.TickCount;

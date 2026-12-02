@@ -130,6 +130,33 @@ public class SentinelPrimaryDemotionUnitTests(ITestOutputHelper log)
     }
 
     [Fact]
+    public async Task RepeatedConnectFailuresDoNotHoldTheReconfigureGate()
+    {
+        using var data = new InProcessTestServer(log, PrimaryA);
+        data.AddReplicaNode(ReplicaB, PrimaryA);
+        using var sentinel = new InProcessSentinelServer(data, ServiceName, PrimaryA, SentinelEndPoint, log);
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(CreateConfig(data, sentinel));
+        var replica = conn.TryResolveServerEndPoint(ReplicaB);
+        Assert.NotNull(replica);
+
+        // wait for the gate to be free, then let the replica report repeated connect failures
+        await UntilAsync(
+            () =>
+            {
+                if (!conn.TryClaimReconfigure("probe")) return false;
+                conn.ReleaseReconfigureClaim();
+                return true;
+            },
+            "reconfigure gate stayed held");
+        replica.OnRepeatedConnectFailure(5);
+
+        // sentinel follows the topology; a re-read would dial the dead node while holding the gate, and starve the
+        // replica reconcile that retires it
+        Assert.True(conn.TryClaimReconfigure("probe"), "a connect-failure re-read took the reconfigure gate");
+        conn.ReleaseReconfigureClaim();
+    }
+
+    [Fact]
     public async Task HeldReplicaReportedDownIsNotRetired()
     {
         using var data = new InProcessTestServer(log, PrimaryA);
