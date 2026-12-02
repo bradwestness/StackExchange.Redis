@@ -1469,31 +1469,36 @@ namespace StackExchange.Redis
         /// <summary>
         /// Lazily creates (and starts connecting) the bridge in <paramref name="field"/>, safely against a concurrent
         /// caller doing the same - e.g. <c>ActivateServer</c> on the caller's thread racing <c>OnFullyEstablished</c>
-        /// on an IO thread. A bridge connects as soon as it is created, so a plain <c>??=</c> that loses the race
-        /// leaks a second, unreferenced connection to the server.
+        /// on an IO thread.
         /// </summary>
+        /// <remarks>
+        /// The bridge is published to <paramref name="field"/> <i>before</i> it starts connecting, and only the
+        /// winner of the publish connects. Connecting first lets the handshake complete before the field is set
+        /// (against a fast server, or when this thread is descheduled), and the completion paths identify the
+        /// connection by comparing its bridge with these fields (<see cref="OnFullyEstablished"/>): an interactive
+        /// connection that is not yet <c>interactive</c> skips its per-connection setup, such as reconciling the
+        /// maintenance-notification opt-in - leaving a refused <see cref="MaintenanceNotificationMode.Enabled"/>
+        /// connection usable, or a RESP2 downgrade reported as having notifications. Publishing first also means a
+        /// lost race never opens a connection only to close it again.
+        /// </remarks>
         private PhysicalBridge? GetOrCreateBridge(ref PhysicalBridge? field, ConnectionType type, ILogger? log)
         {
             var existing = Volatile.Read(ref field);
             if (existing is not null) return existing;
 
-            var created = CreateBridge(type, log);
-            if (created is null) return null;
+            if (Multiplexer.IsDisposed) return null;
+            var created = new PhysicalBridge(this, type, Multiplexer.TimeoutMilliseconds);
 
             existing = Interlocked.CompareExchange(ref field, created, null);
-            if (existing is null) return created;
+            if (existing is not null)
+            {
+                created.Dispose(); // lost the race: use the winner; this one never connected
+                return existing;
+            }
 
-            created.Dispose(); // lost the race: use the winner, and close the connection we started
-            return existing;
-        }
-
-        private PhysicalBridge? CreateBridge(ConnectionType type, ILogger? log)
-        {
-            if (Multiplexer.IsDisposed) return null;
             Multiplexer.Trace(type.ToString());
-            var bridge = new PhysicalBridge(this, type, Multiplexer.TimeoutMilliseconds);
-            bridge.TryConnect(log);
-            return bridge;
+            created.TryConnect(log);
+            return created;
         }
 
         /// <summary>
