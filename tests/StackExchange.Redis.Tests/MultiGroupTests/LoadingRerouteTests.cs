@@ -9,12 +9,10 @@ namespace StackExchange.Redis.Tests.MultiGroupTests;
 [RunPerProtocol]
 public class LoadingRerouteTests(ITestOutputHelper log) : TestBase(log)
 {
-    // A member answering LOADING must steer the group away promptly, via the same ConnectionFailed fast-path
-    // as a circuit-breaker trip. The breaker cannot be what moves us here: once the server is loading, every
-    // reconnect fails during the handshake, so later commands die in the backlog without a reply, and the
-    // breaker only ever observes replies. As with the breaker test, the poll interval is enormous so that the
-    // fast-path is the only thing that can reroute within the test window, and the probe holds A down so the
-    // reroute is deterministic.
+    // LOADING should kick us off via ConnectionFailed (same fast-path as a breaker trip). The breaker
+    // itself cannot be what moves us: handshake can still succeed while loading (HELLO/ECHO/…), and the
+    // breaker only sees completed replies — PING is what surfaces Loading here. Huge poll interval so
+    // only that fast-path can reroute, and the probe holds A down.
     [Fact]
     public async Task LoadingMember_ReroutesAwayPromptly()
     {

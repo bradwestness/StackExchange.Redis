@@ -848,6 +848,13 @@ namespace StackExchange.Redis
                 return;
             }
 
+            // the caller named this endpoint, so the answer must come from it: a LOADING replica must not have
+            // the command quietly re-issued to another node (ResultProcessor.CanReissueAfterLoading). This is
+            // not NoRedirect: a keyed command should still follow MOVED, since then the key really has moved.
+            // The other reader of this flag is RetryPolicy (no failover to another member), which IServer is
+            // not reachable from - WithRetry wraps IDatabaseAsync only - and would be the right call anyway.
+            message.Flags |= Message.CommandServerSpecific;
+
             // since the server is specified explicitly, we don't want defaults
             // to make the "non-preferred-endpoint" counters look artificially
             // inflated; note we only change *prefer* options
