@@ -3114,8 +3114,9 @@ namespace StackExchange.Redis
             return quits;
         }
 
+        // a read: asking for a connection's id must not open that connection (GetBridge creates by default)
         long? IInternalConnectionMultiplexer.GetConnectionId(EndPoint endPoint, ConnectionType type)
-            => TryResolveServerEndPoint(endPoint)?.GetBridge(type)?.ConnectionId;
+            => TryResolveServerEndPoint(endPoint)?.GetBridge(type, create: false)?.ConnectionId;
 
         internal uint UpdateLatency()
         {
