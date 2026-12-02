@@ -390,6 +390,12 @@ internal static partial class LoggerExtensions
 
     [LoggerMessage(
         Level = LogLevel.Information,
+        EventId = 144,
+        Message = "Adding replica {EndPoint} that sentinel lists for {ServiceName}")]
+    internal static partial void LogInformationAddingSentinelReplica(this ILogger logger, EndPointLogValue endPoint, string serviceName);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
         EventId = 113,
         Message = "Retiring {EndPoint} with {Outstanding} operation(s) still outstanding; closing anyway")]
     internal static partial void LogInformationRetiringServerAbandoned(this ILogger logger, EndPointLogValue endPoint, int outstanding);

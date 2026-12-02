@@ -56,6 +56,12 @@ configuration, and moves on once a sentinel names a healthy primary. A sentinel 
 unknown or refused, such as to an ACL user allowed only `get-master-addr-by-name`, or the reply has no flags - is asked with
 `get-master-addr-by-name` instead.
 
+The replicas follow sentinel too, with no change of primary. Every `ConfigCheckSeconds`, and at the next heartbeat after a `+slave` or
+`+reset-master` announcement, the client reads `SENTINEL REPLICAS`. It adds a listed replica it does not hold, once sentinel does not hold
+it down (`s_down`/`o_down`/`disconnected`), so a replica that was down during a rolling restart joins when it is back. It retires a replica
+only when the connection to it is down and three consecutive periodic replies leave it out or hold it down; sentinel keeps listing a failed
+replica until `SENTINEL RESET`. A replica the client is connected to is kept whatever sentinel reports, and an empty reply retires nothing.
+
 An overview of mapping between the `string` and `ConfigurationOptions` representation is shown below, but you can switch between them trivially:
 
 ```csharp

@@ -118,15 +118,15 @@ public class SentinelPrimaryDemotionUnitTests(ITestOutputHelper log)
         // the replica fails and sentinel no longer lists it; the primary is unchanged
         data.AddReplicaNode(NewNodeC, PrimaryA);
         RemoveAndDisconnect(data, ReplicaB);
-        await UntilAsync(() => !conn.GetServer(ReplicaB).IsConnected, "removed replica stayed connected");
+        await UntilAsync(() => conn.TryResolveServerEndPoint(ReplicaB) is not { IsConnected: true }, "removed replica stayed connected");
         var owner = conn.sentinelConnection!;
         owner.OnManagedConnectionFailed(conn, Failure(ReplicaB, conn));
         await UntilAsync(() => conn.sentinelPrimaryReconnectTimer is null, "dead replica kept recovery alive");
 
-        // the endpoint set is rebuilt only around a primary never seen: the replica keeps its bridge to reconnect
+        // the primary is kept; the replica reconcile, not the recovery, then follows sentinel's replicas (#3378)
         Assert.Equal([PrimaryA], ConnectedPrimaries(conn));
-        Assert.Contains(ReplicaB, conn.GetEndPoints());
-        Assert.DoesNotContain(NewNodeC, conn.GetEndPoints());
+        await UntilAsync(() => conn.GetEndPoints().Contains(NewNodeC) && !conn.GetEndPoints().Contains(ReplicaB), "replicas did not follow sentinel");
+        Assert.Equal([PrimaryA], ConnectedPrimaries(conn));
     }
 
     [Fact]
@@ -167,7 +167,7 @@ public class SentinelPrimaryDemotionUnitTests(ITestOutputHelper log)
         // the replica comes back at the same address; nothing else happens to the connection
         data.AddReplicaNode(ReplicaB, PrimaryA);
         Assert.True(sentinel.ReplicaFlags.TryRemove(ReplicaB, out _));
-        await UntilAsync(() => conn.GetServer(ReplicaB) is { IsConnected: true, IsReplica: true }, "returned replica did not join");
+        await UntilAsync(() => conn.TryResolveServerEndPoint(ReplicaB) is { IsConnected: true, IsReplica: true }, "returned replica did not join");
         Assert.Equal([PrimaryA], ConnectedPrimaries(conn));
     }
 
@@ -181,12 +181,13 @@ public class SentinelPrimaryDemotionUnitTests(ITestOutputHelper log)
         Assert.Contains(ReplicaB, conn.GetEndPoints());
         await UntilAsync(() => conn.sentinelPrimaryReconnectTimer is null, "dead listed replica kept the timer");
 
-        // its bridge keeps reconnecting on its own; sentinel is not asked again for it
+        // the replica reconcile retires it once sentinel has held it down for long enough (#3378); none of that asks
+        // sentinel for the primary again, or brings the reconnect timer back
         int queries = sentinel.PrimaryQueries;
-        await Task.Delay(2500);
+        await UntilAsync(() => conn.TryResolveServerEndPoint(ReplicaB) is null, "dead listed replica was not retired");
+        Assert.DoesNotContain(ReplicaB, conn.GetEndPoints());
         Assert.Equal(queries, sentinel.PrimaryQueries);
         Assert.Null(conn.sentinelPrimaryReconnectTimer);
-        Assert.False(conn.GetServer(ReplicaB).IsConnected);
         await conn.GetDatabase().StringSetAsync("primary-still-works", "yes");
     }
 
@@ -616,18 +617,17 @@ public class SentinelPrimaryDemotionUnitTests(ITestOutputHelper log)
         data.AddReplicaNode(ReplicaB, PrimaryA);
         using var sentinel = new InProcessSentinelServer(data, ServiceName, PrimaryA, SentinelEndPoint, log);
         await using var conn = await ConnectionMultiplexer.ConnectAsync(CreateConfig(data, sentinel));
-        var held = conn.TryResolveServerEndPoint(ReplicaB);
         sentinel.ReplicaFlags[ReplicaB] = "s_down,disconnected";
         RemoveAndDisconnect(data, ReplicaB);
-        await UntilAsync(() => !conn.GetServer(ReplicaB).IsConnected, "replica did not disconnect");
+        await UntilAsync(() => conn.TryResolveServerEndPoint(ReplicaB) is not { IsConnected: true }, "replica did not disconnect");
         var owner = conn.sentinelConnection!;
         owner.OnManagedConnectionFailed(conn, Failure(ReplicaB, conn));
         await UntilAsync(() => conn.sentinelPrimaryReconnectTimer is null, "dead held replica kept the timer");
-        Assert.Contains(ReplicaB, conn.GetEndPoints());
-        Assert.Same(held, conn.TryResolveServerEndPoint(ReplicaB));
-        Assert.False(conn.GetServer(ReplicaB).IsConnected);
+
+        // the replica reconcile retires it (#3378) without asking sentinel for the primary again
         int queries = sentinel.PrimaryQueries;
-        await Task.Delay(2500);
+        await UntilAsync(() => conn.TryResolveServerEndPoint(ReplicaB) is null, "dead held replica was not retired");
+        Assert.DoesNotContain(ReplicaB, conn.GetEndPoints());
         Assert.Equal(queries, sentinel.PrimaryQueries);
         Assert.Null(conn.sentinelPrimaryReconnectTimer);
         await conn.GetDatabase().StringSetAsync("primary-still-works", "yes");

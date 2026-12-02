@@ -1441,7 +1441,11 @@ namespace StackExchange.Redis
                 Trace("heartbeat");
 
                 CheckTopologyRefreshDue(now);
-                if (_isSentinel) CheckManagedPrimariesDemoted();
+                if (_isSentinel)
+                {
+                    CheckManagedPrimariesDemoted();
+                    CheckManagedReplicasDue(now);
+                }
 
                 var tmp = GetServerSnapshot();
                 int token = 0;
