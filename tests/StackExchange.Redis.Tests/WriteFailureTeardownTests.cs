@@ -163,9 +163,9 @@ public class WriteFailureTeardownTests(ITestOutputHelper output) : TestBase(outp
         // connection, which raises ConnectionFailed. Before this fix, no failure was raised
         // and the connection was left corrupt — the next response could match the wrong
         // in-flight message.
-        await UntilConditionAsync(TimeSpan.FromSeconds(3), () => Volatile.Read(ref failedCount) > 0);
+        // The failure is recorded inline, but the event is raised from the thread pool (CompleteAsWorker), so on a
+        // loaded CI runner it can arrive seconds later (5s has been seen): wait for the event, not for a deadline.
+        Assert.Equal(ConnectionFailureType.InternalFailure, await observedFailure.Task.WithTimeout(20_000));
         Assert.True(Volatile.Read(ref failedCount) > 0, "ConnectionFailed event did not fire after write failure");
-
-        Assert.Equal(ConnectionFailureType.InternalFailure, await observedFailure.Task.WithTimeout(5000));
     }
 }
