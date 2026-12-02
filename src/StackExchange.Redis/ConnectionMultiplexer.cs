@@ -2689,8 +2689,10 @@ namespace StackExchange.Redis
                         break;
                 }
 
-                // If we're not allowed to queue while disconnected, we'll bomb out below.
-                if (!server.IsConnected && !RawConfig.BacklogPolicy.QueueWhileDisconnected)
+                // If we're not allowed to queue while disconnected, we'll bomb out below. IsConnected only describes the
+                // interactive connection, so it says nothing about a message bound for the subscription connection: that
+                // bridge applies the same policy itself when written to (QueueOrFailMessage), against its own state.
+                if (!message.IsForSubscriptionBridge && !server.IsConnected && !RawConfig.BacklogPolicy.QueueWhileDisconnected)
                 {
                     // Well, that's no use!
                     server = null;

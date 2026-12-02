@@ -84,5 +84,17 @@ namespace StackExchange.Redis
         /// </para>
         /// </remarks>
         MaintenanceHandoff,
+
+        /// <summary>
+        /// The connection was replaced deliberately by
+        /// <see cref="ExtensionMethods.ReauthenticateAsync(IConnectionMultiplexer, ReauthenticateOptions, CommandFlags)"/> with
+        /// <see cref="ReauthenticateOptions.AllowReconnect"/>, because it could not re-authenticate in place.
+        /// </summary>
+        /// <remarks>
+        /// Not a fault: the replacement connection authenticates with the current credentials and restores its
+        /// subscriptions. As with <see cref="MaintenanceHandoff"/>, consumers alerting on
+        /// <see cref="ConnectionMultiplexer.ConnectionFailed"/> should filter this out.
+        /// </remarks>
+        Reauthentication,
     }
 }

@@ -19,6 +19,30 @@ namespace StackExchange.Redis
     /// </summary>
     public static class ExtensionMethods
     {
+        /// <inheritdoc cref="ConnectionMultiplexer.ReauthenticateAsync(ReauthenticateOptions, CommandFlags)"/>
+        /// <param name="multiplexer">The multiplexer to re-authenticate.</param>
+        /// <param name="options">Controls how connections that cannot be re-authenticated in place are treated;
+        /// see <see cref="ReauthenticateOptions.AllowReconnect"/>.</param>
+        /// <param name="flags">The command flags to use; with <see cref="CommandFlags.FireAndForget"/> the
+        /// acknowledgements are not awaited, so authentication failures are not reported.</param>
+        /// <exception cref="NotSupportedException">The multiplexer is not one provided by this library (for
+        /// example, a custom <see cref="IConnectionMultiplexer"/> implementation or decorator).</exception>
+        /// <remarks>
+        /// An extension method rather than an <see cref="IConnectionMultiplexer"/> member, so that existing
+        /// implementations of that interface are not broken; it supports the multiplexers this library creates,
+        /// including multi-group connections.
+        /// </remarks>
+        public static Task<int> ReauthenticateAsync(
+            this IConnectionMultiplexer multiplexer,
+            ReauthenticateOptions options = ReauthenticateOptions.None,
+            CommandFlags flags = CommandFlags.None) => multiplexer switch
+            {
+                null => throw new ArgumentNullException(nameof(multiplexer)),
+                IInternalConnectionMultiplexer muxer => muxer.ReauthenticateAsync(options, flags),
+                Availability.MultiGroupMultiplexer group => group.ReauthenticateAsync(options, flags),
+                _ => throw new NotSupportedException($"Reauthentication is not supported by {multiplexer.GetType().FullName}."),
+            };
+
         /// <summary>
         /// Create a dictionary from an array of HashEntry values.
         /// </summary>

@@ -549,7 +549,8 @@ internal sealed partial class ServerEndPoint
                 await Task.Delay(TimeSpan.FromMilliseconds(20)).ForAwait();
             }
 
-            var recycled = (interactiveBridge?.RecycleConnection(reason) == true) | (subscriptionBridge?.RecycleConnection(reason) == true);
+            var recycled = (interactiveBridge?.RecycleConnection(reason, ConnectionFailureType.MaintenanceHandoff) == true)
+                | (subscriptionBridge?.RecycleConnection(reason, ConnectionFailureType.MaintenanceHandoff) == true);
             if (recycled) Interlocked.Increment(ref _handoffRecycles);
             Multiplexer.Trace(
                 $"MOVING: {(recycled ? "recycled" : "nothing to recycle")} after {watch.ElapsedMilliseconds}ms"

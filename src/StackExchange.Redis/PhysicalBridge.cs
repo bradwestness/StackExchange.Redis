@@ -543,10 +543,11 @@ namespace StackExchange.Redis
                 Multiplexer.Logger?.LogErrorConnectionIssue(innerException, innerException.Message);
             }
             Trace($"OnConnectionFailed: {connection}");
-            // If we're configured to, fail all pending backlogged messages - but not for a maintenance handoff: that
-            // is a replacement we chose, and the backlog then holds work diverted off a live connection, which would
-            // have been written and answered; it is for the replacement to flush
-            if (Multiplexer.RawConfig.BacklogPolicy?.AbortPendingOnConnectionFailure == true && failureType != ConnectionFailureType.MaintenanceHandoff)
+            // If we're configured to, fail all pending backlogged messages - but not for a deliberate recycle (maintenance
+            // handoff or reauthentication): that is a replacement we chose, and the backlog then holds work diverted off a
+            // live connection, which would have been written and answered; it is for the replacement to flush
+            if (Multiplexer.RawConfig.BacklogPolicy?.AbortPendingOnConnectionFailure == true
+                && failureType is not (ConnectionFailureType.MaintenanceHandoff or ConnectionFailureType.Reauthentication))
             {
                 AbandonPendingBacklog(innerException, connection);
             }
@@ -1956,7 +1957,7 @@ namespace StackExchange.Redis
         /// to close it and re-resolving to whatever DNS says at that moment, which has been measured as still
         /// naming the node being retired.
         /// </remarks>
-        internal bool RecycleConnection(string reason)
+        internal bool RecycleConnection(string reason, ConnectionFailureType failureType)
         {
             var current = physical;
             if (current is null) return false;
@@ -1967,7 +1968,7 @@ namespace StackExchange.Redis
             // the public event while the pipe is still live ("if *we* didn't burn the pipe: flag it"), and
             // Dispose runs Shutdown first - which is exactly why an ordinary dispose is silent. Recording first
             // also performs the disconnect, so the Dispose below is cleanup.
-            current.RecordConnectionFailed(ConnectionFailureType.MaintenanceHandoff);
+            current.RecordConnectionFailed(failureType);
             current.Dispose();
             return true;
         }
