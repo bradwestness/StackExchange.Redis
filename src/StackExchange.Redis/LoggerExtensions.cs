@@ -288,6 +288,12 @@ internal static partial class LoggerExtensions
 
     [LoggerMessage(
         Level = LogLevel.Information,
+        EventId = 143,
+        Message = "{Server}: refused a command with READONLY while treated as a primary; re-reading server roles")]
+    internal static partial void LogInformationReadOnlyFromPrimary(this ILogger logger, ServerEndPointLogValue server);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
         EventId = 35,
         Message = "No subscription changes necessary")]
     internal static partial void LogInformationNoSubscriptionChanges(this ILogger logger);

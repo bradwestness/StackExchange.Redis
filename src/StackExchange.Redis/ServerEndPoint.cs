@@ -1226,6 +1226,43 @@ namespace StackExchange.Redis
             return true;
         }
 
+        /// <summary>
+        /// Called when this node refuses a command with <c>READONLY</c>. If we are still treating it as a primary,
+        /// our view of the roles is stale: typically a switch with no dropped connection (<c>REPLICAOF</c>), which
+        /// otherwise goes unnoticed until the next periodic <c>INFO replication</c> - and every write until then is
+        /// refused. Not used for a sentinel-managed connection, which marks the node as a replica and lets the sentinel
+        /// heartbeat resolve the primary instead.
+        /// </summary>
+        /// <remarks>
+        /// Re-reads the role of every connected node, not just this one: if it was demoted, another node was
+        /// presumably promoted, and we already think that one is a replica - a reconfigure does not re-read the role
+        /// of a node it is already connected to, so it would find no primary. A role change then triggers the usual
+        /// reconfigure. At most once a second per multiplexer, since every refused write reports here.
+        /// </remarks>
+        internal void OnReadOnlyReply()
+        {
+            // a known replica refusing a write is expected; and cluster replicas answer MOVED, not READONLY
+            if (isReplica || isDisposed || serverType == ServerType.Cluster) return;
+            if (!Multiplexer.TryClaimReadOnlyRoleCheck()) return;
+
+            Multiplexer.Logger?.LogInformationReadOnlyFromPrimary(new(this));
+
+            // off the read loop: this runs while processing a reply
+            ThreadPool.QueueUserWorkItem(
+                static state =>
+                {
+                    var muxer = (ConnectionMultiplexer)state!;
+                    foreach (var server in muxer.GetServerSnapshot())
+                    {
+                        if (server.ServerType != ServerType.Sentinel && server.IsConnected && !server.IsDisposed)
+                        {
+                            server.CheckInfoReplication();
+                        }
+                    }
+                },
+                Multiplexer);
+        }
+
         private int lastInfoReplicationCheckTicks;
         internal volatile int ConfigCheckSeconds;
         [ThreadStatic]

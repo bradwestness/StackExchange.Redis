@@ -761,18 +761,17 @@ public class SentinelPrimaryDemotionUnitTests(ITestOutputHelper log)
         }
     }
 
-    [Theory]
-    [InlineData(ServerType.Standalone)]
-    [InlineData(ServerType.Cluster)]
-    public async Task ReadOnlyDoesNotChangeNonSentinelTopologies(ServerType topology)
+    // a standalone connection re-reads roles on READONLY instead (see ReadOnlyReplyUnitTests); a cluster's replicas
+    // answer MOVED, so READONLY there is left as an ordinary error
+    [Fact]
+    public async Task ReadOnlyDoesNotChangeClusterTopology()
     {
-        using var data = new ReadOnlyReplicaTestServer(log, PrimaryA) { ServerType = topology };
+        using var data = new ReadOnlyReplicaTestServer(log, PrimaryA) { ServerType = ServerType.Cluster };
         data.AddReplicaNode(ReplicaB, PrimaryA);
         var config = data.GetClientConfig();
         config.ConfigCheckSeconds = 3600;
         await using var conn = await ConnectionMultiplexer.ConnectAsync(config);
-        if (topology == ServerType.Cluster) data.Failover(ReplicaB);
-        else FailOverToNewNode(data);
+        data.Failover(ReplicaB);
         Assert.False(conn.GetServer(PrimaryA).IsReplica);
         await Assert.ThrowsAsync<RedisServerException>(() => conn.GetServer(PrimaryA).ExecuteAsync("SET", "key", "value"));
         Assert.False(conn.GetServer(PrimaryA).IsReplica);

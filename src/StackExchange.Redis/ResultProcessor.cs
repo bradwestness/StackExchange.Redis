@@ -311,12 +311,20 @@ namespace StackExchange.Redis
                     bridge?.Multiplexer.SetAuthSuspect(new RedisServerException(errorKind, message.Flags, reader.GetOverview()));
                     break;
                 case RedisErrorKind.ReadOnly:
-                    // Sentinel-managed writes can reveal a demotion before INFO. Only mark the local role here;
-                    // the sentinel owner's heartbeat resolves the primary (sentinel-clients: Handle reconnections).
-                    // Standalone/cluster keep their existing error behavior, and no reconfigure starts on this IO path.
-                    if (bridge?.Multiplexer.IsSentinelManaged == true && bridge.ServerEndPoint is { IsReplica: false } demoted)
+                    // a node we still treat as a primary says it is a replica: the role view is stale
+                    if (bridge?.ServerEndPoint is { IsReplica: false } demoted)
                     {
-                        demoted.MarkAsReplicaWithoutReconfigure();
+                        if (bridge.Multiplexer.IsSentinelManaged)
+                        {
+                            // Only mark the local role here; the sentinel owner's heartbeat resolves the primary
+                            // (sentinel-clients: Handle reconnections), and no reconfigure starts on this IO path.
+                            demoted.MarkAsReplicaWithoutReconfigure();
+                        }
+                        else
+                        {
+                            // no sentinel to ask: re-read roles now rather than at the periodic check (ConfigCheckSeconds)
+                            demoted.OnReadOnlyReply();
+                        }
                     }
                     break;
             }

@@ -1819,6 +1819,20 @@ namespace StackExchange.Redis
             }
         }
 
+        private int _lastReadOnlyRoleCheckTicks;
+
+        /// <summary>
+        /// Rate limit for <see cref="ServerEndPoint.OnReadOnlyReply"/>: at most one role re-read a second, however
+        /// many writes are refused meanwhile.
+        /// </summary>
+        internal bool TryClaimReadOnlyRoleCheck()
+        {
+            var now = Environment.TickCount;
+            var last = Volatile.Read(ref _lastReadOnlyRoleCheckTicks);
+            if (last != 0 && unchecked(now - last) < 1000) return false;
+            return Interlocked.CompareExchange(ref _lastReadOnlyRoleCheckTicks, now == 0 ? 1 : now, last) == last;
+        }
+
         /// <summary>
         /// Claims the reconfigure gate without running a reconfigure, so that work that must not interleave with
         /// one (such as <see cref="SwitchPrimaryAsync"/> rewriting the endpoint list) can make its pre-checks and its
