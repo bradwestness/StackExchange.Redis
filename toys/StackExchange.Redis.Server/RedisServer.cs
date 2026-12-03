@@ -1191,22 +1191,27 @@ namespace StackExchange.Redis.Server
         {
             if (!IsClusterEnabled(out TypedRedisValue fault)) return fault;
 
+            // Lock-free, so the topology can change under us (e.g. Migrate from a test while the client's own
+            // reconfigure asks). Read each node's ranges exactly once and size the reply from that snapshot:
+            // counting from one read and filling from another leaves the array too long when two ranges merge,
+            // and a nil element faults the writer - and with it the client's connection.
+            var snapshot = new List<(Node Node, SlotRange[] Ranges)>();
             int count = 0, index = 0;
-            foreach (var pair in _nodes)
+            foreach (var pair in _nodes.OrderBy(x => x.Key, EndPointComparer.Instance))
             {
-                count += pair.Value.Slots.Length;
+                var ranges = pair.Value.Slots.ToArray();
+                snapshot.Add((pair.Value, ranges));
+                count += ranges.Length;
             }
             var perspective = client?.Node ?? (TryGetNode(DefaultEndPoint, out var fallback) ? fallback : null);
             var slots = TypedRedisValue.Rent(count, out var slotsSpan, RespPrefix.Array);
-            foreach (var pair in _nodes.OrderBy(x => x.Key, EndPointComparer.Instance))
+            foreach (var (node, ranges) in snapshot)
             {
-                var node = pair.Value;
                 // a slot range names its primary first and then every replica of that primary; a replica
                 // serves no ranges itself, so it is reported here or not at all
                 var replicas = GetReplicasOf(node);
-                foreach (var range in node.Slots)
+                foreach (var range in ranges)
                 {
-                    if (index >= count) break; // someone changed things while we were working
                     slotsSpan[index++] = TypedRedisValue.Rent(3 + replicas.Count, out var slotSpan, RespPrefix.Array);
                     slotSpan[0] = TypedRedisValue.Integer(range.From);
                     slotSpan[1] = TypedRedisValue.Integer(range.To);

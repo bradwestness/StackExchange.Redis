@@ -64,9 +64,15 @@ public class Resp3DowngradeTests(ITestOutputHelper log)
         await db.StringSetAsync(key, "value");
         Assert.Equal("value", await db.StringGetAsync(key));
 
-        // ...and pub/sub must still work, on the subscription connection now
-        await sub.PublishAsync(channel, "payload");
-        await UntilConditionAsync(TimeSpan.FromSeconds(10), () => !received.IsEmpty);
+        // ...and pub/sub must still work, on the subscription connection now. That connection reconnects on its own
+        // schedule (with a dedicated one, separately from the interactive connection awaited above), and a message
+        // published before its subscribe is restored is simply not delivered; so keep publishing until one arrives
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (received.IsEmpty && DateTime.UtcNow < deadline)
+        {
+            await sub.PublishAsync(channel, "payload");
+            await UntilConditionAsync(TimeSpan.FromMilliseconds(250), () => !received.IsEmpty);
+        }
         Assert.Contains("payload", received);
 
         // finally, the invariant that matters (and that the assertions above only observe indirectly): under
