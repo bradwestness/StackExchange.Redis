@@ -71,6 +71,21 @@ public partial class ConnectionMultiplexer
 
         internal abstract void AddEndpoint(ServerEndPoint server);
 
+        /// <summary>
+        /// Record a server that has just acknowledged a subscribe, unless that would leave a registration stranded.
+        /// </summary>
+        /// <param name="server">The server that acknowledged.</param>
+        /// <returns><see langword="false"/> when the acknowledgement is a stray: the subscription is already live on a
+        /// different server, so the caller must unsubscribe it from <paramref name="server"/>.</returns>
+        /// <remarks>
+        /// Overlapping restores (a reconnect and a reconfigure, both during a failover) are mostly kept apart by
+        /// <see cref="HasSendInFlight"/>, but that is bounded by time, so an attempt that outlives it - or a user
+        /// subscribe, which does not defer to it - can be acknowledged by a second server after the first. Recording
+        /// that one would forget the first registration while it stays live on its server, and every message would
+        /// then be delivered twice until that connection happened to drop (issue #3336).
+        /// </remarks>
+        internal abstract bool TryAdoptEndpoint(ServerEndPoint server);
+
         // conditional clear
         internal abstract bool TryRemoveEndpoint(ServerEndPoint expected);
 
@@ -418,12 +433,22 @@ public partial class ConnectionMultiplexer
                     if (subscriber.multiplexer.GetServerEndPoint(landed, ServerProvenance.Configured, activate: false)
                         is { } moved)
                     {
-                        self.AddEndpoint(moved);
+                        Adopt(self, moved, subscriber, placed);
                         return;
                     }
                 }
 
-                self.AddEndpoint(server);
+                Adopt(self, server, subscriber, placed);
+            }
+
+            // a stray (see TryAdoptEndpoint) is unsubscribed from the server that acknowledged it, and only that
+            // server; the subscription's own record is left alone, since it names the server that is live
+            static void Adopt(Subscription self, ServerEndPoint server, RedisSubscriber? subscriber, in RedisChannel placed)
+            {
+                if (!self.TryAdoptEndpoint(server) && subscriber is not null)
+                {
+                    _ = self.SendAsync(subscriber, placed, SubscriptionAction.Unsubscribe, CommandFlags.FireAndForget, server);
+                }
             }
         }
 
@@ -540,6 +565,29 @@ public partial class ConnectionMultiplexer
 
         internal override void AddEndpoint(ServerEndPoint server) => _currentServer = server;
 
+        internal override bool TryAdoptEndpoint(ServerEndPoint server)
+        {
+            while (true)
+            {
+                var current = Volatile.Read(ref _currentServer);
+                if (current is not null && current != server && IsLiveOn(current)) return false;
+                if (Interlocked.CompareExchange(ref _currentServer, server, current) == current) return true;
+            }
+        }
+
+        /// <summary>
+        /// Clear the recorded server if it is not live, and say whether one that is live remains; a compare-and-swap,
+        /// so that a live server recorded by a concurrent acknowledgement is never wiped.
+        /// </summary>
+        private bool ClearUnlessLive()
+        {
+            var server = Volatile.Read(ref _currentServer);
+            if (server is null) return false;
+            if (IsLiveOn(server)) return true;
+            Interlocked.CompareExchange(ref _currentServer, null, server);
+            return false;
+        }
+
         internal override bool NamesEndpoint(EndPoint endpoint)
             => Volatile.Read(ref _currentServer) is { } server && server.EndPoint == endpoint;
 
@@ -595,11 +643,7 @@ public partial class ConnectionMultiplexer
         /// </summary>
         internal override void RemoveDisconnectedEndpoints()
         {
-            var server = _currentServer;
-            if (server is not null && !IsLiveOn(server))
-            {
-                _currentServer = null;
-            }
+            ClearUnlessLive();
         }
 
         internal override int EnsureSubscribedToServer(
@@ -609,10 +653,13 @@ public partial class ConnectionMultiplexer
             bool internalCall)
         {
             RemoveIncorrectRouting(subscriber, in channel, flags, internalCall);
-            if (IsConnectedAny() || HasSendInFlight) return 0;
+            // not live, so blank it out for eligible reconnection
+            if (ClearUnlessLive()) return 0;
 
-            // we're not appropriately connected, so blank it out for eligible reconnection
-            _currentServer = null;
+            // An internal restore defers to an attempt already in flight, but still counts as a pending change. A
+            // user subscribe does not defer: it could not see that attempt fail, and must return only once its own
+            // subscribe is acknowledged (or throw); should both be acknowledged, TryAdoptEndpoint keeps one.
+            if (HasSendInFlight && internalCall) return 1;
             var selected = SelectServer(subscriber.multiplexer, channel, SubscriptionAction.Subscribe, flags);
             WaitUnlessDeclined(subscriber, SendAsync(subscriber, channel, SubscriptionAction.Subscribe, flags, selected), flags);
             return 1;
@@ -634,7 +681,10 @@ public partial class ConnectionMultiplexer
                 if (!canServe)
                 {
                     _ = SendAsync(subscriber, channel, SubscriptionAction.Unsubscribe, flags | CommandFlags.FireAndForget, current);
-                    _currentServer = null; // pre-emptively disconnect - F+F
+
+                    // pre-emptively disconnect (F+F) - but only the server just unsubscribed; a concurrent
+                    // acknowledgement may have recorded a different one, which must survive
+                    Interlocked.CompareExchange(ref _currentServer, null, current);
                 }
             }
         }
@@ -647,10 +697,13 @@ public partial class ConnectionMultiplexer
             ServerEndPoint? server = null)
         {
             RemoveIncorrectRouting(subscriber, in channel, flags, internalCall);
-            if (IsConnectedAny() || HasSendInFlight) return 0;
+            // not live, so blank it out for eligible reconnection
+            if (ClearUnlessLive()) return 0;
 
-            // we're not appropriately connected, so blank it out for eligible reconnection
-            _currentServer = null;
+            // An internal restore defers to an attempt already in flight, but still counts as a pending change. A
+            // user subscribe does not defer: it could not see that attempt fail, and must return only once its own
+            // subscribe is acknowledged (or throw); should both be acknowledged, TryAdoptEndpoint keeps one.
+            if (HasSendInFlight && internalCall) return 1;
             server ??= SelectServer(subscriber.multiplexer, channel, SubscriptionAction.Subscribe, flags);
             await SendAsync(subscriber, channel, SubscriptionAction.Subscribe, flags, server).ForAwait();
             return 1;
@@ -687,6 +740,12 @@ public partial class ConnectionMultiplexer
             => _servers.TryGetValue(endpoint, out var server) && IsLiveOn(server);
 
         internal override bool NamesEndpoint(EndPoint endpoint) => _servers.ContainsKey(endpoint);
+
+        internal override bool TryAdoptEndpoint(ServerEndPoint server)
+        {
+            AddEndpoint(server); // every node carries one, so no acknowledgement is a stray
+            return true;
+        }
 
         internal override void AddEndpoint(ServerEndPoint server)
         {
