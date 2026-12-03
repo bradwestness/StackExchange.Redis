@@ -60,6 +60,13 @@ namespace StackExchange.Redis
         /// </remarks>
         internal virtual ConnectionMultiplexer? Multiplexer => null;
 
+        /// <summary>Where a large request's own copy is rented from: the configured <c>RequestBufferPool</c>, or null.</summary>
+        /// <remarks>
+        /// Null means <see cref="System.Buffers.ArrayPool{T}.Shared"/>, as before. Only what an operation holds until
+        /// it is written comes from here; see <c>RespPayloadOperation.Attach</c> for which requests that is.
+        /// </remarks>
+        internal virtual System.Buffers.MemoryPool<byte>? RequestBufferPool => null;
+
         /// <summary>The multiplexer a context reports publicly, as <see cref="RespContext.Multiplexer"/>.</summary>
         /// <remarks>
         /// <para>
@@ -1334,7 +1341,7 @@ namespace StackExchange.Redis
                 // Not under CacheNoLocalServe: the in-flight reply answers a question asked before this
                 // one, and the wait resolves by re-probing the cache - both are what that flag declines.
                 if ((flags & CommandFlags.CacheNoLocalServe) == 0
-                    && cache.TryAwaitInFlight(request.AsLookupKey(), executor.Database, out var pending))
+                    && cache.TryAwaitInFlight(request.AsHashedLookupKey(), executor.Database, out var pending))
                 {
                     return AwaitShared(executor, request.Detach(flags), pending, handler, cache, context.CachePolicy, cancellationToken);
                 }
@@ -1662,7 +1669,7 @@ namespace StackExchange.Redis
                 return false;
             }
 
-            if (!cache.TryGet(request.AsLookupKey(), executor.Database, policy, out var hit, out var refresh, out var reuse))
+            if (!cache.TryGet(request.AsHashedLookupKey(), executor.Database, policy, out var hit, out var refresh, out var reuse))
             {
                 result = default;
                 return false;

@@ -32,6 +32,7 @@ namespace StackExchange.Redis.Protocol
         private readonly int _start;
         private readonly int _length;
         private readonly ulong _keyMarks;
+        private int _hash; // 0 until the cache first asks; see AsHashedLookupKey
 
         internal RespRequestFrame(byte[] buffer, int start, int length, int argCount, int slot, ulong keyMarks, RedisCommand command, int database = -1)
         {
@@ -329,7 +330,8 @@ namespace StackExchange.Redis.Protocol
                 flags,
                 Command,
                 Database,
-                prefix);
+                prefix,
+                _hash);
         }
 
         /// <summary>
@@ -368,7 +370,43 @@ namespace StackExchange.Redis.Protocol
                 flags,
                 Command,
                 Database,
-                prefix);
+                prefix,
+                _hash);
+        }
+
+        /// <summary>
+        /// As <see cref="AsLookupKey(CommandFlags)"/>, with the content hash computed now - once, on this frame - so that
+        /// every request derived from the frame from here on carries it rather than hashing again.
+        /// </summary>
+        /// <remarks>
+        /// For the client-side cache, which is the only thing that hashes a request, and hashes it repeatedly on a miss:
+        /// the lookup, the in-flight probe, the doorkeeper, registering the fill, storing it, removing the in-flight
+        /// marker. Each of those used to see a different copy of the key, and copies of a readonly struct cannot share a
+        /// lazily computed field; the frame, passed by reference throughout, can.
+        /// </remarks>
+        internal RespRequest AsHashedLookupKey()
+        {
+            EnsureHash();
+            return AsLookupKey(CommandFlags.None, prefix: null);
+        }
+
+        /// <summary>The content hash, computed on first use; see <see cref="AsHashedLookupKey"/>.</summary>
+        internal int Hash
+        {
+            get
+            {
+                EnsureHash();
+                return _hash;
+            }
+        }
+
+        private void EnsureHash()
+        {
+            if (_hash == 0)
+            {
+                var buffer = _buffer ?? throw new ObjectDisposedException(nameof(RespRequestFrame));
+                _hash = RespRequest.ComputeHash(buffer.AsSpan(_start, _length));
+            }
         }
 
         /// <summary>Return the underlying buffer to the pool; safe to call more than once.</summary>

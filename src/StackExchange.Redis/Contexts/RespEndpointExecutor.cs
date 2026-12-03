@@ -467,6 +467,18 @@ namespace StackExchange.Redis
         internal override ConnectionMultiplexer? Multiplexer => Server?.Multiplexer;
 
         /// <inheritdoc/>
+        /// <remarks>Set once by the owner, from configuration; null for an executor built directly in tests.</remarks>
+        internal override System.Buffers.MemoryPool<byte>? RequestBufferPool => _requestBufferPool;
+
+        private System.Buffers.MemoryPool<byte>? _requestBufferPool;
+
+        /// <summary>Supplied by the owner; see <see cref="RequestBufferPool"/>.</summary>
+        internal System.Buffers.MemoryPool<byte>? ConfiguredRequestBufferPool
+        {
+            init => _requestBufferPool = value;
+        }
+
+        /// <inheritdoc/>
         /// <remarks>
         /// <b>A view over this connection, which is the whole point of <see cref="RespDatabaseExecutor"/>.</b>
         /// One endpoint has one socket whatever database a command names, and the <c>SELECT</c> that makes
@@ -955,7 +967,7 @@ namespace StackExchange.Redis
             pre.Database = Database;
 
             var body = RespPayloadOperation.Rent();
-            body.Attach(request.Span, request.Flags, cancellationToken, request.Prefix);
+            body.Attach(request.Span, request.Flags, cancellationToken, request.Prefix, _requestBufferPool);
             body.Slot = request.Slot;
             body.Command = request.Command;
             body.Observer = this;
@@ -2155,7 +2167,7 @@ namespace StackExchange.Redis
             Validate(in request, database);
 
             var operation = rented ?? RespPayloadOperation.Rent();
-            operation.Attach(in request, cancellationToken);
+            operation.Attach(in request, cancellationToken, _requestBufferPool);
             operation.Database = database;
             operation.Command = request.Command;
             operation.Observer = this;

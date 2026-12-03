@@ -116,6 +116,9 @@ namespace StackExchange.Redis
         internal override bool CopiesRequestOnSend => true; // a view over an endpoint executor, which does
 
         /// <inheritdoc/>
+        internal override System.Buffers.MemoryPool<byte>? RequestBufferPool => _inner.RequestBufferPool;
+
+        /// <inheritdoc/>
         internal override ValueTask SendVoidAsync(RespRequest request, IRespHandler<bool> handler, CancellationToken cancellationToken)
             => _inner.SendVoidAsync(request, handler, Database, cancellationToken);
 

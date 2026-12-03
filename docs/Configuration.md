@@ -169,6 +169,7 @@ Additional code-only options:
   - Whether exceptions include performance counter details (CPU usage, etc); note that this can be problematic on some platforms
 - RequestBufferPool (`MemoryPool<byte>`) - Default: `null`
   - The buffer pool to use when buffering requests; when `null`, a shared default pool is used
+  - Covers the socket's write buffers and the copy a request is held in until it is written (requests too large for the client's small inline buffer). Short-lived scratch space used while a request is being composed is not rented from it. A write buffer that is in use when a connection is torn down is left to the garbage collector rather than returned, so a pool that counts outstanding rentals can see one per closed connection.
 - ResponseBufferPool (`MemoryPool<byte>`) - Default: `null`
   - The buffer pool to use when buffering responses (and for allocating `Lease<byte>` results); when `null`, a shared default pool is used
 - CircuitBreaker (`CircuitBreaker`) - Default: `null`

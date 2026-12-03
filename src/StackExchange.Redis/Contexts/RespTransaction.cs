@@ -99,6 +99,9 @@ namespace StackExchange.Redis
         public override int Database => _inner.Database;
 
         /// <inheritdoc/>
+        internal override System.Buffers.MemoryPool<byte>? RequestBufferPool => _inner.RequestBufferPool;
+
+        /// <inheritdoc/>
         internal override IConnectionMultiplexer? ExposedMultiplexer => _inner.ExposedMultiplexer;
 
         /// <summary>
@@ -200,7 +203,7 @@ namespace StackExchange.Redis
         /// <returns>False if the command is fire-and-forget, and so already answered.</returns>
         private bool Enqueue(RespPayloadOperation operation, in RespRequest request, CancellationToken cancellationToken)
         {
-            operation.Attach(request.Span, request.Flags, cancellationToken);
+            operation.Attach(request.Span, request.Flags, cancellationToken, pool: RequestBufferPool);
             operation.Diagnostics.Status = RespCommandStatus.WaitingInBacklog;
             operation.Slot = request.Slot;
             operation.Command = request.Command; // RoutingFlags asks whether any queued command is primary-only

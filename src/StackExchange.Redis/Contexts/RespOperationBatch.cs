@@ -92,6 +92,9 @@ namespace StackExchange.Redis
         public override int Database => _inner.Database;
 
         /// <inheritdoc/>
+        internal override System.Buffers.MemoryPool<byte>? RequestBufferPool => _inner.RequestBufferPool;
+
+        /// <inheritdoc/>
         internal override IConnectionMultiplexer? ExposedMultiplexer => _inner.ExposedMultiplexer;
 
         /// <summary>Whether this batch has been executed or discarded; either way, nothing more will be sent.</summary>
@@ -215,7 +218,7 @@ namespace StackExchange.Redis
         /// <returns>False if the command is fire-and-forget, and so already answered.</returns>
         private bool Enqueue(RespPayloadOperation operation, in RespRequest request, CancellationToken cancellationToken)
         {
-            operation.Attach(request.Span, request.Flags, cancellationToken, request.Prefix);
+            operation.Attach(request.Span, request.Flags, cancellationToken, request.Prefix, RequestBufferPool);
             operation.Diagnostics.Status = RespCommandStatus.WaitingInBacklog;
             operation.Slot = request.Slot;
             operation.Database = Database; // read if it is ever re-sent on its own, after a redirect
@@ -280,7 +283,7 @@ namespace StackExchange.Redis
             head.Database = Database;
 
             var body = RespPayloadOperation.Rent();
-            body.Attach(request.Span, request.Flags, cancellationToken, request.Prefix);
+            body.Attach(request.Span, request.Flags, cancellationToken, request.Prefix, RequestBufferPool);
             body.Diagnostics.Status = RespCommandStatus.WaitingInBacklog;
             body.Slot = request.Slot;
             body.Database = Database;

@@ -930,6 +930,7 @@ namespace StackExchange.Redis
             () => ModelledServer(endpoint))
         {
             RerouteSubscription = operation => TryRerouteSubscription(endpoint, operation),
+            ConfiguredRequestBufferPool = _multiplexer.RawConfig.RequestBufferPool,
             HeartbeatDriven = true,
             SyncTimeoutMilliseconds = () => _multiplexer.TimeoutMilliseconds,
         };

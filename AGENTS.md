@@ -29,8 +29,8 @@ pwsh ./build.ps1 -StartServers
 # Start the Redis test servers in the background (preferred; see "Testing topology")
 docker compose --file tests/RedisConfigs/docker-compose.yml up -d --wait
 
-# Run the main test suite against one target framework (fastest inner loop)
-dotnet test --project tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj -c Release -f net10.0
+# Run the main test suite against one target framework (fastest inner loop; Debug locally, see below)
+dotnet test --project tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj -c Debug -f net10.0
 
 # Run a single test class / method (xUnit v3 on Microsoft.Testing.Platform; names are fully qualified, '*' allowed at either end)
 dotnet test --project tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj -f net10.0 --filter-class StackExchange.Redis.Tests.ClassName
@@ -43,6 +43,7 @@ dotnet test --solution StackExchange.Redis.slnx -c Release --no-build
 dotnet pack src/StackExchange.Redis/StackExchange.Redis.csproj --no-build -c Release /p:Packing=true
 ```
 
+- **Test locally in Debug.** CI builds and tests Release, so DEBUG-only checks never run there: `Debug.Assert`s, the buffer leak-tracking finalizers in RESPite, and instrumentation that some tests read (e.g. `RespRequest.HashComputations`, which pins "a request is hashed once"; those tests skip in Release). Use Release for benchmarks and when reproducing a CI failure.
 - SDK is pinned (`global.json`, `allowPrerelease: false`); CI installs the 6/8/10 runtimes. `LangVersion` is 14.
 - `TreatWarningsAsErrors=true` everywhere and `Features=strict` — warnings fail the build. Analyzers (StyleCop + the custom `eng` analyzer + PublicApiAnalyzers) run as part of the build.
 - Analyzers run on **one TFM per project** — the newest it builds (see `Directory.Build.targets`), because they cost ~40% of a clean build otherwise and every rule is TFM-agnostic. Source generators still run on every TFM. If you touch code inside a down-level `#if`, build it with `/p:RunAnalyzers=true` to get the full per-TFM sweep. StyleCop applies to `src/` only, not `tests/` or `toys/`.

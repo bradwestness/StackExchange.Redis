@@ -1066,7 +1066,7 @@ namespace StackExchange.Redis.Caching
             if (_doorkeeper is not null
                 && (flags & CommandFlags.CacheOptIn) == 0
                 && !byPrefix
-                && !_doorkeeper.SeenBefore((frame.AsLookupKey().GetHashCode() * 397) ^ database))
+                && !_doorkeeper.SeenBefore((frame.Hash * 397) ^ database))
             {
                 Interlocked.Increment(ref _refusedNotAdmitted);
                 fill = default;

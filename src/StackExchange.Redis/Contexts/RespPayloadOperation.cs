@@ -605,7 +605,7 @@ namespace StackExchange.Redis
         /// </remarks>
         protected override void OnRecyclable() => Return(this);
 
-        /// <summary>The operation's own request buffer, kept across pooled lives; see <see cref="Attach(in RespRequest, CancellationToken)"/>.</summary>
+        /// <summary>The operation's own request buffer, kept across pooled lives; see <see cref="Attach(in RespRequest, CancellationToken, MemoryPool{byte})"/>.</summary>
         private byte[]? _requestBuffer;
 
         /// <summary>Requests up to this size are copied into the operation; larger ones share the caller's buffer.</summary>
@@ -628,7 +628,7 @@ namespace StackExchange.Redis
         /// is neither copied nor retained by a pooled operation; a borrowed large one is copied into a rented array.
         /// </para>
         /// </remarks>
-        internal void Attach(in RespRequest request, CancellationToken cancellationToken)
+        internal void Attach(in RespRequest request, CancellationToken cancellationToken, MemoryPool<byte>? pool = null)
         {
             var span = request.Span;
             if (span.Length <= InlineRequestLimit)
@@ -646,7 +646,10 @@ namespace StackExchange.Redis
                 return;
             }
 
-            if (request.TryShare(out var memory, out var owner))
+            // Shared only when no pool was configured: sharing keeps the builder's ArrayPool array alive until the
+            // write, and a caller who configured RequestBufferPool asked for that memory to be theirs. Copying costs
+            // one memcpy of a large request, and only for them; everyone else keeps the zero-copy hand-off.
+            if (pool is null && request.TryShare(out var memory, out var owner))
             {
                 _flags = request.Flags;
                 SetRequest(memory, owner, cancellationToken);
@@ -654,7 +657,7 @@ namespace StackExchange.Redis
                 return;
             }
 
-            Attach(request.Span, request.Flags, cancellationToken, request.Prefix);
+            Attach(request.Span, request.Flags, cancellationToken, request.Prefix, pool);
         }
 
         /// <summary>Begin a life for a request given as raw bytes, which are copied.</summary>
@@ -662,13 +665,30 @@ namespace StackExchange.Redis
         /// <param name="flags">The request's flags.</param>
         /// <param name="cancellationToken">Cancels the request.</param>
         /// <param name="prefix">A frame the connection writes ahead of the request, or null; see <see cref="RespRequest.Prefix"/>.</param>
-        internal void Attach(ReadOnlySpan<byte> request, CommandFlags flags, CancellationToken cancellationToken, byte[]? prefix = null)
+        /// <param name="pool">
+        /// The configured <c>RequestBufferPool</c>, or null for <see cref="ArrayPool{T}.Shared"/>. A caller who configured
+        /// one asked to own the memory requests are buffered in, as v3 honoured it for every request it wrote; this is the
+        /// copy that lives until the request is written, so it is the one that has to come from there. The owner is
+        /// released through <c>IDisposable</c> when the last reference to the request goes, exactly once.
+        /// </param>
+        internal void Attach(ReadOnlySpan<byte> request, CommandFlags flags, CancellationToken cancellationToken, byte[]? prefix = null, MemoryPool<byte>? pool = null)
         {
             _flags = flags;
-            var pool = ArrayPool<byte>.Shared;
-            var buffer = pool.Rent(request.Length);
-            request.CopyTo(buffer);
-            SetRequest(new ReadOnlyMemory<byte>(buffer, 0, request.Length), pool, cancellationToken);
+            if (pool is not null && request.Length <= pool.MaxBufferSize)
+            {
+                var owner = pool.Rent(request.Length);
+                var memory = owner.Memory.Slice(0, request.Length);
+                request.CopyTo(memory.Span);
+                SetRequest(memory, owner, cancellationToken);
+            }
+            else
+            {
+                var arrays = ArrayPool<byte>.Shared;
+                var buffer = arrays.Rent(request.Length);
+                request.CopyTo(buffer);
+                SetRequest(new ReadOnlyMemory<byte>(buffer, 0, request.Length), arrays, cancellationToken);
+            }
+
             Prefix = prefix;
         }
 
