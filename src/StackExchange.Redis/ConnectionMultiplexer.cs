@@ -1428,6 +1428,7 @@ namespace StackExchange.Redis
 
                 CheckTopologyRefreshDue(now);
                 if (_isSentinel) CheckManagedPrimariesDemoted();
+                ProcessRetiringSubscriptions();
 
                 // the core's endpoints, for the same reason the snapshot below is pulsed: a late reply
                 // announces itself to nobody, so noticing one is work that happens on a clock.
