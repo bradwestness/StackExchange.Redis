@@ -154,12 +154,55 @@ namespace StackExchange.Redis
         public bool IsSubscriberConnected => SharesSubscriptionConnection() ? IsConnected : subscription?.IsConnected == true;
 
         /// <summary>
-        /// Whether pub/sub shares the interactive connection: only under RESP3, and only when opted into via
-        /// <see cref="ConfigurationOptions.SharedSubscriptionConnection"/>. Otherwise subscriptions get a dedicated
-        /// connection, as they always do under RESP2 - because the server classifies any connection with a live
-        /// subscription as a pub/sub client, applying the (much tighter) pub/sub output-buffer limits to it; see #3263.
+        /// Whether pub/sub shares the interactive connection: only under RESP3, and then either because it was opted into
+        /// via <see cref="ConfigurationOptions.SharedSubscriptionConnection"/>, or (when that is not configured) because this
+        /// server's <c>HELLO</c> identified it as one that limits only push data (<see cref="SubscriptionSharingPolicy"/>).
+        /// Otherwise subscriptions get a dedicated connection, as they always do under RESP2 - because most servers classify any
+        /// connection with a live subscription as a pub/sub client, applying the (much tighter) pub/sub output-buffer limits to
+        /// everything on it; see #3263.
         /// </summary>
-        public bool SharesSubscriptionConnection() => Multiplexer.RawConfig.SharedSubscriptionConnection && KnowOrAssumeResp3();
+        /// <remarks>
+        /// Before the handshake, the automatic mode answers like the opt-in one: it assumes sharing whenever RESP3 is expected,
+        /// so nothing opens a dedicated connection that the handshake might show to be unnecessary. When the server turns out not
+        /// to qualify, that is the same situation as asking for RESP3 and getting RESP2, and takes the same path: subscription
+        /// messages queued on the interactive connection are rerouted, and the dedicated connection is opened then.
+        /// </remarks>
+        public bool SharesSubscriptionConnection() => Multiplexer.RawConfig.SubscriptionSharing switch
+        {
+            SubscriptionSharing.Always => KnowOrAssumeResp3(),
+            SubscriptionSharing.Auto => Volatile.Read(ref autoSharing) != AutoSharingDedicated && KnowOrAssumeResp3(),
+            _ => false,
+        };
+
+        // The per-server decision for SubscriptionSharing.Auto. It is made once, from the interactive connection's HELLO, and
+        // after that only ever moves to dedicated: a reconnect that finds a server that does not qualify (a failover to an
+        // older node, a downgrade, a RESP2 handshake) falls back for good, but a dedicated endpoint never switches to sharing,
+        // so a rolling upgrade keeps its two connections until the next multiplexer. Moving pub/sub between connections in the
+        // middle of a session is where the races are.
+        private const int AutoSharingUndecided = 0, AutoSharingShared = 1, AutoSharingDedicated = 2;
+        private int autoSharing;
+
+        /// <summary>
+        /// What the latest interactive RESP3 <c>HELLO</c> said about this server (see <see cref="SubscriptionSharingPolicy"/>),
+        /// whatever the configured mode; <see langword="null"/> before one has been seen.
+        /// </summary>
+        internal bool? ServerAllowsSharedSubscriptions { get; private set; }
+
+        /// <summary>
+        /// Records what the interactive connection's RESP3 <c>HELLO</c> said about sharing pub/sub with it; see <see cref="SharesSubscriptionConnection"/>.
+        /// </summary>
+        internal void OnSubscriptionSharingIdentified(bool allowed)
+        {
+            ServerAllowsSharedSubscriptions = allowed;
+            if (allowed)
+            {
+                Interlocked.CompareExchange(ref autoSharing, AutoSharingShared, AutoSharingUndecided);
+            }
+            else
+            {
+                Volatile.Write(ref autoSharing, AutoSharingDedicated);
+            }
+        }
 
         public bool KnowOrAssumeResp3()
         {
@@ -1173,8 +1216,15 @@ namespace StackExchange.Redis
 
                     // is *this specific* connection using RESP3? (without reference to config preferences)
                     bool isResp3 = connection?.Protocol is >= RedisProtocol.Resp3;
+                    var sharing = Multiplexer.RawConfig.SubscriptionSharing;
+                    if (sharing is SubscriptionSharing.Auto && bridge == interactive
+                        && (!isResp3 || Volatile.Read(ref autoSharing) == AutoSharingUndecided))
+                    {
+                        // RESP2, or RESP3 without a HELLO that told us anything: no grounds to share, now or on a later reconnect
+                        OnSubscriptionSharingIdentified(false);
+                    }
                     // and if so, is pub/sub sharing it? (if not, subscriptions live on a dedicated connection)
-                    bool shared = isResp3 && bridge == interactive && Multiplexer.RawConfig.SharedSubscriptionConnection;
+                    bool shared = isResp3 && bridge == interactive && SharesSubscriptionConnection();
 
                     if (connection is not null && bridge == interactive)
                     {
@@ -1191,13 +1241,16 @@ namespace StackExchange.Redis
                             SubscribeToConfigurationChannel(bridge);
                         }
                     }
-                    else if (bridge == interactive && !isResp3
-                        && Multiplexer.RawConfig.SharedSubscriptionConnection && Multiplexer.RawConfig.Protocol > RedisProtocol.Resp2
+                    else if (bridge == interactive
+                        && sharing is not SubscriptionSharing.Never && Multiplexer.RawConfig.TryResp3()
                         && RequiresEagerSubscriptionConnection)
                     {
-                        // interactive, and we wanted to share it with pub/sub under RESP3+, but we didn't get it; spin up
-                        // pub/sub if there is something for it to do (when not sharing, ActivateServer has already done so, as
-                        // under RESP2); otherwise it gets created on first use, like any other dedicated subscription connection
+                        // interactive, and we expected (or hoped) to share it with pub/sub under RESP3+, but we can't: the
+                        // handshake came back RESP2, or (automatic mode) the server doesn't qualify. Spin up pub/sub if there is
+                        // something for it to do (when sharing was never on the cards, ActivateServer has already done so, as
+                        // under RESP2); otherwise it gets created on first use, like any other dedicated subscription connection.
+                        // TryResp3 is the same expectation that KnowOrAssumeResp3 used before the handshake, so this covers exactly
+                        // the cases where ActivateServer held the dedicated connection back.
                         Activate(ConnectionType.Subscription, null);
                     }
                     if (IsConnected && (shared || IsSubscriberConnectedOrNotRequired))

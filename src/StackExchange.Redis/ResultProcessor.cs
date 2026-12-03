@@ -1227,6 +1227,7 @@ namespace StackExchange.Redis
                                     productVersion = valSpan.ToString();
                                     break;
                                 case AutoConfigureInfoField.DragonflyVersion:
+                                case AutoConfigureInfoField.DflyVersion:
                                     productVariant = ProductVariant.Dragonfly;
                                     productVersion = valSpan.ToString();
                                     break;
@@ -1362,6 +1363,7 @@ namespace StackExchange.Redis
                     bool helloFromInteractive = connection.BridgeCouldBeNull?.ConnectionType == ConnectionType.Interactive;
                     ProductVariant? helloVariant = null, vendorVariant = null;
                     string? vendorVersion = null;
+                    Version? redisApiVersion = null; // "version", when it means the Redis API version
                     // a snapshot of the "version" value (IsScalar when present), so we can read it as a Version or a
                     // string once we know which it is
                     RespReader helloVersion = default;
@@ -1453,14 +1455,19 @@ namespace StackExchange.Redis
 
                     if (serverIsRedis)
                     {
-                        // "version" is the Redis API version; a "{vendor}_version" field, if any, identifies the product
+                        // "version" is the Redis API version; a "{vendor}_version" field, if any, identifies the product.
+                        // Only from the interactive connection, though: there, INFO follows in the same batch and has the
+                        // final say (its redis_version), which matters because Valkey 7.2 says "server: redis" but reports
+                        // its own version (7.2.16 where INFO has redis_version:7.2.4) - so a subscription connection's HELLO,
+                        // which can land after INFO, would otherwise undo it (as #3278, for the one Valkey line that says redis)
                         Version? version;
                         unsafe
                         {
                             // (the null test is for the compiler: the function-pointer form loses the NotNullWhen annotation)
-                            if (helloVersion.IsScalar && helloVersion.TryParseScalar(&Format.TryParseVersion, out version) && version is not null)
+                            if (helloFromInteractive && helloVersion.IsScalar && helloVersion.TryParseScalar(&Format.TryParseVersion, out version) && version is not null)
                             {
                                 server.Version = version;
+                                redisApiVersion = version;
                                 Log?.LogInformationAutoConfiguredHelloServerVersion(new(server), version);
                             }
                         }
@@ -1485,6 +1492,16 @@ namespace StackExchange.Redis
                     }
 
                     // (an unrecognized server falls through: we can't know what its "version" means, so we leave it alone)
+                    if (helloFromInteractive && connection.Protocol is >= RedisProtocol.Resp3)
+                    {
+                        // can pub/sub share this connection? (only consulted when SharedSubscriptionConnection isn't configured);
+                        // decided here, before anything queued behind the handshake is written, so a subscription waiting on the
+                        // interactive connection is either written there or rerouted to a dedicated one
+                        bool allowed = SubscriptionSharingPolicy.AllowsSharedConnection(serverIsRedis, vendorVariant, vendorVersion, redisApiVersion);
+                        server.OnSubscriptionSharingIdentified(allowed);
+                        Log?.LogInformationAutoConfiguredHelloSubscriptionSharing(new(server), allowed);
+                    }
+
                     SetResult(message, true);
                     return true;
                 }

@@ -520,16 +520,42 @@ namespace StackExchange.Redis
         /// using a dedicated subscription connection. Has no effect under RESP2, which always requires a separate connection.
         /// </summary>
         /// <remarks>
-        /// Sharing halves the number of connections, but the server classifies any connection with an active subscription
+        /// <para>
+        /// Sharing halves the number of connections, but most servers classify any connection with an active subscription
         /// (including the library's own configuration channel) as a pub/sub client, which by default applies much stricter
-        /// output-buffer limits (<c>client-output-buffer-limit pubsub 32mb 8mb 60</c>). A large reply, or a burst of pipelined
-        /// replies, can then cause the server to close the connection - taking all in-flight commands with it. Only enable this
-        /// if replies are known to be small, or the server's pub/sub output-buffer limits have been relaxed.
+        /// output-buffer limits (<c>client-output-buffer-limit pubsub 32mb 8mb 60</c>) to everything sent on it. A large reply, or a
+        /// burst of pipelined replies, can then cause the server to close the connection - taking all in-flight commands with it.
+        /// </para>
+        /// <para>
+        /// When this is not set explicitly (and the <see cref="DefaultOptionsProvider"/> does not default it to <see langword="true"/>),
+        /// the decision is made per server from its <c>HELLO</c> reply: the connection is shared only with servers known to limit
+        /// push data alone - Redis 9 and later, Garnet, and Dragonfly v1.15 and later - and other servers get a dedicated subscription
+        /// connection. Setting it to <see langword="true"/> shares with any RESP3 server; only do that if replies are known to be small,
+        /// or the server's pub/sub output-buffer limits have been relaxed. Setting it to <see langword="false"/> never shares.
+        /// </para>
         /// </remarks>
         public bool SharedSubscriptionConnection
         {
             get => HasValue(OptionFlags.SharedSubscriptionConnectionHasValue) ? IsSet(OptionFlags.SharedSubscriptionConnectionValue) : Defaults.SharedSubscriptionConnection;
             set => SetBooleanWithValue(OptionFlags.SharedSubscriptionConnectionHasValue, OptionFlags.SharedSubscriptionConnectionValue, value);
+        }
+
+        /// <summary>
+        /// How pub/sub relates to the interactive connection under RESP3: an explicit <see cref="SharedSubscriptionConnection"/>
+        /// wins, then a provider default of <see langword="true"/>; otherwise it is decided per server, unless the provider is
+        /// for a proxied deployment (whose <c>HELLO</c> can't tell us about the proxy's limits), which keeps a dedicated connection.
+        /// </summary>
+        internal SubscriptionSharing SubscriptionSharing
+        {
+            get
+            {
+                if (HasValue(OptionFlags.SharedSubscriptionConnectionHasValue))
+                {
+                    return IsSet(OptionFlags.SharedSubscriptionConnectionValue) ? SubscriptionSharing.Always : SubscriptionSharing.Never;
+                }
+                if (Defaults.SharedSubscriptionConnection) return SubscriptionSharing.Always;
+                return Defaults.AllowAutomaticSubscriptionSharing ? SubscriptionSharing.Auto : SubscriptionSharing.Never;
+            }
         }
 
         /// <summary>

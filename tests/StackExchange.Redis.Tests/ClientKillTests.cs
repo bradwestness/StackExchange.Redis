@@ -22,7 +22,8 @@ public class ClientKillTests(ITestOutputHelper output) : TestBase(output)
             shared: false,
             backlogPolicy: BacklogPolicy.FailFast,
             require: RedisFeatures.v7_4_0_rc1,
-            configuration: sharedSubscriptionConnection ? GetConfiguration() + ",sharedSubscriptionConnection=true" : null);
+            // explicit either way: left unset, whether pub/sub shares the connection depends on the server
+            configuration: GetConfiguration() + (sharedSubscriptionConnection ? ",sharedSubscriptionConnection=true" : ",sharedSubscriptionConnection=false"));
         var id = otherConnection.GetDatabase().Execute(RedisCommand.CLIENT.ToString(), RedisLiterals.ID);
 
         await using var conn = Create(allowAdmin: true, shared: false, backlogPolicy: BacklogPolicy.FailFast);

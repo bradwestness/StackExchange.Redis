@@ -126,7 +126,7 @@ The `ConfigurationOptions` object has a wide range of properties, all of which a
 | tunnel={string}        | `Tunnel`               | `null`                       | Tunnel for connections (use `http:{proxy url}` for "connect"-based proxy server)                          |
 | setlib={bool}          | `SetClientLibrary`     | `true`                       | Whether to attempt to use `CLIENT SETINFO` to set the library name/version on the connection              |
 | protocol={string}      | `Protocol`             | `null`                       | Redis protocol to use; see section below                                                                  |
-| sharedSubscriptionConnection={bool} | `SharedSubscriptionConnection` | `false` | Under RESP3, share the interactive connection with pub/sub rather than using a dedicated one; see section below |
+| sharedSubscriptionConnection={bool} | `SharedSubscriptionConnection` | (decided per server) | Under RESP3, share the interactive connection with pub/sub rather than using a dedicated one; when not set, shared only with servers known to handle it (Redis 9+, Garnet, Dragonfly); see section below |
 | highIntegrity={bool}   | `HighIntegrity`        | `false`                      | High integrity (incurs overhead) sequence checking on every command; see section below                    |
 | defaults={string}      | `Defaults`             | `null`                       | Selects a named defaults provider; see section below                                                      |
 | maintNotifications={string} | `MaintenanceNotifications` | `disabled`           | Whether to ask servers for maintenance notifications; see section below                                    |
@@ -423,9 +423,10 @@ saying so.
 
 RESP3 is a newer protocol (available on v6 servers and above) which allows (among other changes) pub/sub messages to be communicated on the *same* connection - which can be
 desirable in servers with a large number of clients; under RESP2, pub/sub requires a separate connection to the server. The library still uses a separate pub/sub connection under
-RESP3 unless `SharedSubscriptionConnection` is enabled: the server applies its (much tighter) `pubsub` output-buffer limits to any connection with an active subscription, which
-can get a shared connection - and every command in flight on it - closed. Before enabling it, check that the server's `pubsub` limits (`CONFIG GET client-output-buffer-limit`)
-are suitable for your largest replies, not just your pub/sub messages; see [RESP3](Resp3#pubsub-connections) for details.
+RESP3, unless the server is known to handle sharing safely (Redis 9 and later, Garnet, Dragonfly) or `SharedSubscriptionConnection` is enabled: most servers apply their
+(much tighter) `pubsub` output-buffer limits to any connection with an active subscription, which can get a shared connection - and every command in flight on it - closed.
+Before enabling it for other servers, check that the server's `pubsub` limits (`CONFIG GET client-output-buffer-limit`) are suitable for your largest replies, not just your
+pub/sub messages; see [RESP3](Resp3#pubsub-connections) for details.
 
 The protocol handshake needs to happen very early in the connection, so the library only attempts RESP3 when it has reason to expect it to work.
 

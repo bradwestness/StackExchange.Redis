@@ -188,7 +188,20 @@ namespace StackExchange.Redis.Configuration
         /// A Boolean value that specifies whether, under RESP3, pub/sub should share the interactive connection rather than
         /// using a dedicated subscription connection; see <see cref="ConfigurationOptions.SharedSubscriptionConnection"/>.
         /// </summary>
+        /// <remarks>
+        /// <see langword="true"/> shares with any RESP3 server. <see langword="false"/> (the default) does not force sharing: unless
+        /// the configuration sets <see cref="ConfigurationOptions.SharedSubscriptionConnection"/> explicitly, the decision is then
+        /// made per server, sharing only with servers known to handle it safely.
+        /// </remarks>
         public virtual bool SharedSubscriptionConnection => false;
+
+        /// <summary>
+        /// Whether, when <see cref="SharedSubscriptionConnection"/> is not set explicitly, the server's <c>HELLO</c> may decide that pub/sub shares
+        /// the interactive connection (see <see cref="SubscriptionSharingPolicy"/>). Providers for proxied deployments turn this off: the proxy
+        /// answers <c>HELLO</c> with the version of the database behind it, but the output-buffer limits that matter are the proxy's own, which
+        /// that version says nothing about.
+        /// </summary>
+        internal virtual bool AllowAutomaticSubscriptionSharing => true;
 
         /// <summary>
         /// The number of times to repeat the initial connect cycle if no servers respond promptly.

@@ -35,7 +35,7 @@ public class DedicatedThreadsTests(ITestOutputHelper output) : TestBase(output)
         {
             await using var conn = Create(
                 shared: false,
-                configuration: sharedSubscriptionConnection ? GetConfiguration() + ",sharedSubscriptionConnection=true" : null);
+                configuration: GetConfiguration() + (sharedSubscriptionConnection ? ",sharedSubscriptionConnection=true" : ",sharedSubscriptionConnection=false")); // explicit: unset depends on the server
             var endpoint = conn.GetEndPoints()[0];
 
             // the flag is consumed while the connection is being established, so make sure one exists before

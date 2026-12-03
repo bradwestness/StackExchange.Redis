@@ -55,6 +55,12 @@ namespace StackExchange.Redis.Configuration
         public override RedisProtocol? Protocol => RedisProtocol.Resp3;
 
         /// <summary>
+        /// Off: the deployment is proxied, so <c>HELLO</c> reports the version of the database behind the proxy, not the proxy's own output-buffer
+        /// limits; pub/sub keeps its dedicated connection unless <see cref="ConfigurationOptions.SharedSubscriptionConnection"/> is set.
+        /// </summary>
+        internal override bool AllowAutomaticSubscriptionSharing => false;
+
+        /// <summary>
         /// Disabled: the deployment is proxied, so the OSS configuration-broadcast channel conveys nothing.
         /// </summary>
         public override string ConfigurationChannel => "";

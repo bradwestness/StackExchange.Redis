@@ -41,6 +41,12 @@ internal enum AutoConfigureInfoField
     [AsciiHash("dragonfly_version")]
     DragonflyVersion,
 
+    /// <summary>
+    /// Dragonfly's original spelling of <see cref="DragonflyVersion"/> (v1.0 has <c>dfly_version:df-v1.0.0</c>, and no <c>HELLO</c>).
+    /// </summary>
+    [AsciiHash("dfly_version")]
+    DflyVersion,
+
     [AsciiHash("memurai_version")]
     MemuraiVersion,
 

@@ -3,8 +3,8 @@
 RESP2 and RESP3 are evolutions of the Redis protocol, with RESP3 existing from Redis server version 6 onwards (v7.2+ for Redis Enterprise). The main differences are:
 
 1. RESP3 can carry out-of-band / "push" messages on a single connection, where-as RESP2 requires a separate connection for out-of-band (pub/sub) messages
-    - SE.Redis still uses a separate pub/sub connection by default under RESP3, because of how servers limit subscribed connections; sharing a single connection
-      is opt-in - see [Pub/sub connections](#pubsub-connections) below
+    - SE.Redis shares a single connection by default only with servers known to handle it safely (Redis 9+, Garnet, Dragonfly); elsewhere it still uses a separate
+      pub/sub connection under RESP3, because of how those servers limit subscribed connections - see [Pub/sub connections](#pubsub-connections) below
 2. RESP3 supports *additional* out-of-band messages that cannot be expressed in RESP2, which allows advanced features such as "smart client handoffs" (also called
    "hitless upgrades"; a family of server maintenance notifications)
     - these features allow for greater stability in complex deployments, and are implemented in SE.Redis: see
@@ -20,9 +20,10 @@ you are using an additional library that issues ad-hoc commands or scripts on yo
 
 # Pub/sub connections
 
-RESP3 *allows* pub/sub to share the connection used for ordinary commands, which halves the number of connections. SE.Redis does **not** do this by default: as under RESP2,
-it uses a dedicated subscription connection to each server. This is because the server treats any connection with an active subscription as a *pub/sub client*, and applies the
-`pubsub` class of [`client-output-buffer-limit`](https://redis.io/docs/latest/develop/reference/clients/#output-buffer-limits) to it. The default is:
+RESP3 *allows* pub/sub to share the connection used for ordinary commands, which halves the number of connections. By default, SE.Redis only does this with servers that
+are known to handle it safely (below); with any other server it uses a dedicated subscription connection, as under RESP2. This is because most servers treat any connection
+with an active subscription as a *pub/sub client*, and apply the `pubsub` class of
+[`client-output-buffer-limit`](https://redis.io/docs/latest/develop/reference/clients/#output-buffer-limits) to *everything* sent on it, replies included. The default is:
 
 ```
 client-output-buffer-limit pubsub 32mb 8mb 60
@@ -34,7 +35,31 @@ or a burst of pipelined replies. Ordinary (`normal`) clients have no such limit 
 just pub/sub - and since SE.Redis subscribes to the [configuration channel](Configuration#tiebreakers-and-configuration-change-announcements) automatically, a shared
 connection is a pub/sub client even if your application never subscribes to anything.
 
-To share the connection anyway, set `SharedSubscriptionConnection` (`sharedSubscriptionConnection=true` in the configuration string). This has no effect under RESP2.
+## Which servers share by default
+
+When `SharedSubscriptionConnection` is not set, the decision is made per server, from its `HELLO` reply when the connection is established. The connection is shared with:
+
+| Server | Why |
+|---|---|
+| Redis 9 and later | for RESP3 clients, only unsent push data counts against the `pubsub` limit, and replies count against `normal` ([redis/redis#16390](https://github.com/redis/redis/pull/16390)) |
+| Garnet | has no output-buffer limits |
+| Dragonfly v1.15 and later | does not apply a `pubsub` limit to replies (measured from v1.15, the earliest version tested with RESP3) |
+
+Proxied deployments - [Azure Managed Redis](https://azure.microsoft.com/products/managed-redis), Redis Cloud, and Redis Enterprise (`defaults=enterprise`) - also
+keep a dedicated connection by default, whatever version they report: `HELLO` there describes the database behind the proxy, while the output-buffer limits that apply
+are the proxy's own.
+
+Every other server gets a dedicated subscription connection: as measured, Redis up to 8.x, Valkey (including 9.x), KeyDB and Redict all close a subscribed RESP3
+connection that receives a reply larger than the `pubsub` limit. If a reconnect finds a server that no longer qualifies (a failover to an older node, or a downgrade),
+pub/sub moves to a dedicated connection and stays there for the life of the multiplexer; a server that starts qualifying (after an upgrade) is only shared with by a new
+multiplexer.
+
+Set `SharedSubscriptionConnection` explicitly to take the decision yourself: `false` always uses a dedicated connection, and `true` shares with any RESP3 server. Neither
+has any effect under RESP2.
+
+## Sharing with other servers
+
+To share the connection with a server that isn't in the list above, set `SharedSubscriptionConnection` (`sharedSubscriptionConnection=true` in the configuration string).
 **Before enabling it, check that the server's `pubsub` limits suit your workload**: they must accommodate the largest reply (and the largest burst of pipelined or batched
 replies) that any command on the connection can produce, not just your pub/sub messages. You can inspect them with:
 

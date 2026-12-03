@@ -49,7 +49,7 @@ public class ClusterTests(ITestOutputHelper output, SharedConnectionFixture fixt
             await using var conn = Create(
                 failMessage: i + ": ",
                 log: Writer,
-                configuration: sharedSubscriptionConnection ? GetConfiguration() + ",sharedSubscriptionConnection=true" : null);
+                configuration: GetConfiguration() + (sharedSubscriptionConnection ? ",sharedSubscriptionConnection=true" : ",sharedSubscriptionConnection=false")); // explicit: unset depends on the server
 
             foreach (var ep in conn.GetEndPoints())
             {

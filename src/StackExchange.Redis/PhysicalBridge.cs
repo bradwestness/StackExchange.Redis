@@ -920,14 +920,16 @@ namespace StackExchange.Redis
         {
             if (ConnectionType == ConnectionType.Interactive
                 && message.IsForSubscriptionBridge
-                && Protocol is RedisProtocol.Resp2
+                && Protocol is not null // handshake done: we know, rather than expect
+                && !ServerEndPoint.SharesSubscriptionConnection()
                 && ServerEndPoint.TryRerouteToSubscriptionBridge(message, this))
             {
-                // this was queued while we expected RESP3 - where subscriptions can share the interactive
-                // connection (SharedSubscriptionConnection) - but the handshake resolved to RESP2, which needs them on their own connection.
-                // Writing it here would put *this* connection into subscriber mode, which rejects every
-                // ordinary command on it from then on; see #3154
-                Trace($"Rerouting {message.CommandAndKey} to the subscription connection (RESP2)");
+                // this was queued while we expected to share the interactive connection with pub/sub - opted into via
+                // SharedSubscriptionConnection, or by default pending what HELLO says about the server - but we can't:
+                // the handshake resolved to RESP2, which needs subscriptions on their own connection (writing it here would
+                // put *this* connection into subscriber mode, which rejects every ordinary command on it from then on; see
+                // #3154), or the server turned out to apply pub/sub output-buffer limits to replies too (#3263)
+                Trace($"Rerouting {message.CommandAndKey} to the subscription connection ({Protocol})");
                 return WriteResult.Success;
             }
 

@@ -13,9 +13,10 @@ namespace StackExchange.Redis.Tests;
 /// A reply bigger than the hard limit gets the connection closed, taking every in-flight command with it. See #3263.
 /// </summary>
 /// <remarks>
-/// Hence a dedicated subscription connection by default, even under RESP3; sharing the interactive connection
-/// is opt-in via <see cref="ConfigurationOptions.SharedSubscriptionConnection"/>, and these tests pin both
-/// sides of that trade. The oversized reply is an <c>MGET</c> of the same small value many times over: the
+/// Hence a dedicated subscription connection by default, even under RESP3, except with servers known to limit only push
+/// data (Redis 9+, per redis/redis#16390; Garnet; Dragonfly); sharing the interactive connection with any other server
+/// is opt-in via <see cref="ConfigurationOptions.SharedSubscriptionConnection"/>, and these tests pin both sides of that
+/// trade, plus whatever the default decides for the server under test. The oversized reply is an <c>MGET</c> of the same small value many times over: the
 /// whole reply is buffered (and checked against the limit) before any of it is written, so this needs only a
 /// small value and no change to the server's configuration.
 /// </remarks>
@@ -28,14 +29,18 @@ public class PubSubOutputBufferTests(ITestOutputHelper output) : TestBase(output
     public Task LargeReplyWithDedicatedSubscriptionConnection() => LargeReplyAsync(sharedSubscriptionConnection: false);
 
     [Fact]
-    public Task LargeReplyWithSharedSubscriptionConnection() => LargeReplyAsync(sharedSubscriptionConnection: true); // fatal under RESP3
+    public Task LargeReplyWithSharedSubscriptionConnection() => LargeReplyAsync(sharedSubscriptionConnection: true); // fatal under RESP3, before Redis 9
 
-    private async Task LargeReplyAsync(bool sharedSubscriptionConnection)
+    [Fact]
+    public Task LargeReplyWithDefaultSubscriptionConnection() => LargeReplyAsync(sharedSubscriptionConnection: null); // decided by the server's HELLO
+
+    private async Task LargeReplyAsync(bool? sharedSubscriptionConnection)
     {
         await using var conn = Create(
             allowAdmin: true,
             shared: false,
-            configuration: sharedSubscriptionConnection ? GetConfiguration() + ",sharedSubscriptionConnection=true" : null);
+            // null: left unset, so whether pub/sub shares the connection depends on the server
+            configuration: sharedSubscriptionConnection is { } shared ? GetConfiguration() + ",sharedSubscriptionConnection=" + (shared ? "true" : "false") : null);
         var server = GetServer(conn);
         var endpoint = conn.GetServerEndPoint(server.EndPoint);
 
@@ -57,7 +62,8 @@ public class PubSubOutputBufferTests(ITestOutputHelper output) : TestBase(output
             var interactiveId = mux.GetConnectionId(server.EndPoint, ConnectionType.Interactive);
             Assert.NotNull(interactiveId);
 
-            if (endpoint.SharesSubscriptionConnection())
+            // a shared connection is killed, unless the server limits only push data (Redis 9+, Garnet, Dragonfly)
+            if (endpoint.SharesSubscriptionConnection() && endpoint.ServerAllowsSharedSubscriptions != true)
             {
                 SetExpectedAmbientFailureCount(-1);
                 await Assert.ThrowsAsync<RedisConnectionException>(() => db.StringGetAsync(keys));
@@ -68,10 +74,11 @@ public class PubSubOutputBufferTests(ITestOutputHelper output) : TestBase(output
                 Assert.Equal(repeat, values.Length);
                 Assert.All(values, value => Assert.Equal(ValueSize, ((byte[])value!).Length));
 
-                // the same connection, which the server still sees as an ordinary client
+                // the same connection: an ordinary client, or (sharing with a server that limits only push data) a pub/sub
+                // client that the large reply did not get closed
                 Assert.Equal(interactiveId, mux.GetConnectionId(server.EndPoint, ConnectionType.Interactive));
                 var self = Assert.Single(await server.ClientListAsync(), x => x.Id == interactiveId);
-                Assert.Equal(ClientType.Normal, self.ClientType);
+                Assert.Equal(endpoint.SharesSubscriptionConnection() ? ClientType.PubSub : ClientType.Normal, self.ClientType);
             }
         }
         finally
