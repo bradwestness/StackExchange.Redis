@@ -113,16 +113,8 @@ public static partial class Scripts
                 // context has a registry - so a SCRIPT FLUSH under a registry-less context produced a
                 // NOSCRIPT that nothing repaired. That is how the new core presented, having never been
                 // given a registry at all.
-                return Repairable(
-                    SendPair(context, ref fresh, hash, keys, args, flags, readOnly, new ScriptLoadGate(script, hash), handler, cancellationToken),
-                    context,
-                    script,
-                    keys,
-                    args,
-                    flags,
-                    readOnly,
-                    handler,
-                    cancellationToken);
+                var sent = SendPair(context, ref fresh, hash, keys, args, flags, readOnly, new ScriptLoadGate(script, hash), handler, out var retained, cancellationToken);
+                return Repairable(sent, retained, context, script, keys.Length, flags, readOnly, handler, cancellationToken);
             }
             finally
             {
@@ -131,16 +123,8 @@ public static partial class Scripts
         }
 
         var preamble = registry.GetPreamble(context, script, out var known, out var gate);
-        return Repairable(
-            SendPair(context, preamble, known, keys, args, flags, readOnly, gate, handler, cancellationToken),
-            context,
-            script,
-            keys,
-            args,
-            flags,
-            readOnly,
-            handler,
-            cancellationToken);
+        var pending = SendPair(context, preamble, known, keys, args, flags, readOnly, gate, handler, out var request, cancellationToken);
+        return Repairable(pending, request, context, script, keys.Length, flags, readOnly, handler, cancellationToken);
     }
 
     /// <summary>Recover from <c>NOSCRIPT</c> by re-sending the script body.</summary>
@@ -161,50 +145,119 @@ public static partial class Scripts
     /// The belief is dropped before retrying, so the retry carries its own <c>SCRIPT LOAD</c> rather than
     /// trusting the record that has just been proved wrong, and the next caller reloads too.
     /// </para>
+    /// <para>
+    /// <b>The retry's arguments come from the rendered <c>EVALSHA</c>, never from the caller's spans.</b>
+    /// The spans are borrowed for the duration of the call, and a <see cref="RedisValue"/> over
+    /// <see cref="Memory{T}"/> points at the caller's buffer rather than copying it - so capturing the
+    /// spans (as this once did, with <c>ToArray()</c>) kept a view of memory the caller was entitled to
+    /// hand back to a pool the moment the call returned, and a <c>NOSCRIPT</c> then sent whatever was in
+    /// it by the time the reply arrived. The rendered request already owns a copy of every argument; holding
+    /// a reference to it costs a reference count, where the arrays cost two allocations on every call that
+    /// did not complete synchronously.
+    /// </para>
     /// </remarks>
     private static ValueTask<TResult> Repairable<TResult>(
         ValueTask<TResult> pending,
+        RespRequest request,
         RespContext context,
         string script,
-        ReadOnlySpan<RedisKey> keys,
-        ReadOnlySpan<RedisValue> args,
+        int keyCount,
         CommandFlags flags,
         bool readOnly,
         IRespHandler<TResult> handler,
         CancellationToken cancellationToken)
     {
-        if (pending.IsCompletedSuccessfully) return pending; // the overwhelmingly common case: no state machine
+        if (pending.IsCompletedSuccessfully)
+        {
+            request.Dispose();
+            return pending; // the overwhelmingly common case: no state machine
+        }
 
-        // the spans cannot cross an await, so the retry's arguments are captured now - only on the path
-        // that might need them, which is the one that has already suspended
-        return Awaited(pending, context, script, keys.ToArray(), args.ToArray(), flags, readOnly, handler, cancellationToken);
+        return Awaited(pending, request, context, script, keyCount, flags, readOnly, handler, cancellationToken);
 
         static async ValueTask<TResult> Awaited(
             ValueTask<TResult> pending,
+            RespRequest request,
             RespContext context,
             string script,
-            RedisKey[] keys,
-            RedisValue[] args,
+            int keyCount,
             CommandFlags flags,
             bool readOnly,
             IRespHandler<TResult> handler,
             CancellationToken cancellationToken)
         {
+            RespRequestFrame cmd;
             try
             {
-                return await pending.ConfigureAwait(false);
-            }
-            catch (RedisServerException ex) when (ex.Kind == RedisErrorKind.NoScript)
-            {
-                context.ScriptCache?.Forget(script);
+                try
+                {
+                    return await pending.ConfigureAwait(false);
+                }
+                catch (RedisServerException ex) when (ex.Kind == RedisErrorKind.NoScript)
+                {
+                    context.ScriptCache?.Forget(script);
 
-                var eval = readOnly
-                    ? ForReadOnlyScript(context.CommandMap, RedisCommand.EVAL_RO, ref flags)
-                    : RedisCommand.EVAL;
-                var cmd = context.Render($"{eval}{script.AsRedisValue()}{(RedisValue)keys.Length}{keys}{args}");
-                return await context.SendAsync(ref cmd, flags, handler, cancellationToken).ConfigureAwait(false);
+                    var eval = readOnly
+                        ? ForReadOnlyScript(context.CommandMap, RedisCommand.EVAL_RO, ref flags)
+                        : RedisCommand.EVAL;
+                    cmd = RenderEval(context, eval, script, request.Span, keyCount);
+                }
             }
+            finally
+            {
+                request.Dispose();
+            }
+
+            return await context.SendAsync(ref cmd, flags, handler, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Render <c>EVAL</c> (or <c>EVAL_RO</c>) from the arguments of an <c>EVALSHA</c> frame we rendered.
+    /// </summary>
+    /// <param name="context">The context the original was rendered by.</param>
+    /// <param name="eval">The command to render.</param>
+    /// <param name="script">The Lua source, in place of the hash.</param>
+    /// <param name="evalSha">The rendered <c>EVALSHA</c>: command, hash, key count, keys, arguments.</param>
+    /// <param name="keyCount">How many of the trailing arguments are keys.</param>
+    /// <remarks>
+    /// <para>
+    /// Re-rendered rather than patched in place, so the key marks and slot come from the one place that
+    /// knows how to compute them. The cost is copying the arguments out of the frame, which happens only
+    /// on the <c>NOSCRIPT</c> path.
+    /// </para>
+    /// <para>
+    /// <b>Without the key prefix</b>, because the keys in the frame already carry it: rendering them
+    /// through the prefixed context would apply it twice, and the script would run against keys nobody
+    /// asked for. That is the case <see cref="RespContext.WithoutKeyPrefix"/> exists for.
+    /// </para>
+    /// </remarks>
+    internal static RespRequestFrame RenderEval(RespContext context, RedisCommand eval, string script, ReadOnlySpan<byte> evalSha, int keyCount)
+    {
+        // *N\r\n, then N bulk strings; our own rendering, so the shape is not in question
+        var i = evalSha.IndexOf((byte)'\n') + 1;
+        var argCount = 0;
+        for (var j = 1; evalSha[j] != (byte)'\r'; j++) argCount = (argCount * 10) + (evalSha[j] - (byte)'0');
+
+        const int Leading = 3; // the command, the hash and the key count
+        if (keyCount < 0 || argCount < Leading + keyCount) throw new InvalidOperationException("Unexpected EVALSHA frame.");
+
+        var keys = keyCount == 0 ? [] : new RedisKey[keyCount];
+        var args = argCount == Leading + keyCount ? [] : new RedisValue[argCount - Leading - keyCount];
+        for (var arg = 0; arg < argCount; arg++)
+        {
+            var bulk = 0;
+            var j = i + 1; // past the '$'
+            for (; evalSha[j] != (byte)'\r'; j++) bulk = (bulk * 10) + (evalSha[j] - (byte)'0');
+            var payload = evalSha.Slice(j + 2, bulk);
+            i = j + 2 + bulk + 2;
+
+            if (arg < Leading) continue;
+            if (arg < Leading + keyCount) keys[arg - Leading] = payload.ToArray();
+            else args[arg - Leading - keyCount] = payload.ToArray();
+        }
+
+        return context.WithoutKeyPrefix().Render($"{eval}{script.AsRedisValue()}{(RedisValue)keyCount}{keys}{args}");
     }
 
     /// <summary>EVALSHA_RO, preceded by SCRIPT LOAD; the read-only form of <c>Evaluate</c>.</summary>
@@ -235,7 +288,7 @@ public static partial class Scripts
         CancellationToken cancellationToken = default)
         => Evaluate(scripts, script, keys, args, flags, readOnly: true, RespHandlers.Result, cancellationToken);
 
-    /// <summary>Render the EVALSHA and send it behind the preamble.</summary>
+    /// <summary>Render the EVALSHA and send it behind the preamble, keeping a reference to it for <see cref="Repairable"/>.</summary>
     private static ValueTask<TResult> SendPair<TResult>(
         RespContext context,
         ref RespRequestFrame preamble,
@@ -246,6 +299,7 @@ public static partial class Scripts
         bool readOnly,
         IRespPreambleGate gate,
         IRespHandler<TResult> handler,
+        out RespRequest retained,
         CancellationToken cancellationToken)
     {
         var command = readOnly
@@ -255,7 +309,7 @@ public static partial class Scripts
         try
         {
             return context.SendWithPreambleAsync(
-                ref preamble, ref request, flags, handler, gate, cancellationToken);
+                ref preamble, ref request, flags, handler, gate, out retained, cancellationToken);
         }
         finally
         {
@@ -278,6 +332,7 @@ public static partial class Scripts
         bool readOnly,
         IRespPreambleGate gate,
         IRespHandler<TResult> handler,
+        out RespRequest retained,
         CancellationToken cancellationToken)
     {
         var command = readOnly
@@ -287,7 +342,7 @@ public static partial class Scripts
         try
         {
             return context.SendWithPreambleAsync(
-                preamble, ref request, flags, handler, gate, cancellationToken);
+                preamble, ref request, flags, handler, gate, out retained, cancellationToken);
         }
         finally
         {

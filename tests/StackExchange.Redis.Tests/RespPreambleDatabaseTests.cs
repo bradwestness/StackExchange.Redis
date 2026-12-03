@@ -1,3 +1,4 @@
+﻿using System.Threading;
 using System.Threading.Tasks;
 using StackExchange.Redis.Protocol;
 using Xunit;
@@ -39,7 +40,7 @@ public class RespPreambleDatabaseTests(ITestOutputHelper output) : TestBase(outp
         ValueTask<bool> sent;
         try
         {
-            sent = context.Raw.SendWithPreambleAsync(ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate: null);
+            sent = context.Raw.SendWithPreambleAsync(ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate: null, CancellationToken.None);
         }
         finally
         {

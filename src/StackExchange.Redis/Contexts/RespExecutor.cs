@@ -729,8 +729,8 @@ namespace StackExchange.Redis
             ref RespRequestFrame request,
             CommandFlags flags,
             IRespHandler<TResult> handler,
-            IRespPreambleGate? gate = null,
-            CancellationToken cancellationToken = default)
+            IRespPreambleGate? gate,
+            CancellationToken cancellationToken)
         {
             if (handler is null) throw new ArgumentNullException(nameof(handler));
             flags = flags.WithDefaultCategory(request.Command); // see the note in SendAsync
@@ -744,6 +744,50 @@ namespace StackExchange.Redis
             DemandCacheFlags(flags, ref request);
             var head = preamble.Detach(CommandFlags.CommandRetryAlways);
             var body = request.Detach(flags, UncachedPrefix(executor, context.Cache, flags));
+            return Blocks(context)
+                ? SendPairBlocking(executor, head, body, gate, handler)
+                : AwaitPair(executor, head, body, gate, handler, cancellationToken);
+        }
+
+        /// <summary>
+        /// As above, and also hands back <b>a reference of the caller's own</b> to the rendered request.
+        /// </summary>
+        /// <typeparam name="TResult">What parsing the request's reply produces.</typeparam>
+        /// <param name="context">The context to send through.</param>
+        /// <param name="preamble">Written first; its reply is consumed and discarded.</param>
+        /// <param name="request">The request whose reply the caller wants.</param>
+        /// <param name="flags">The request's flags.</param>
+        /// <param name="handler">Turns the request's reply into a result.</param>
+        /// <param name="gate">If set, decides at write time whether the preamble is still needed.</param>
+        /// <param name="retained">The rendered request, which the caller must dispose exactly once.</param>
+        /// <param name="cancellationToken">Reserved; must not be cancellable yet.</param>
+        /// <remarks>
+        /// For a caller that may have to send something built from the same arguments once the reply is
+        /// in: a script evaluation, whose <c>NOSCRIPT</c> repair re-sends the arguments behind <c>EVAL</c>.
+        /// The rendered bytes are the only copy of those arguments that the caller is entitled to keep: the
+        /// spans it was given are borrowed, and may be back in somebody's pool by the time the reply lands.
+        /// Taking a reference costs a reference count, rather than copying the arguments on every call.
+        /// </remarks>
+        internal static ValueTask<TResult> SendWithPreambleAsync<TResult>(
+            this RespContext context,
+            ref RespRequestFrame preamble,
+            ref RespRequestFrame request,
+            CommandFlags flags,
+            IRespHandler<TResult> handler,
+            IRespPreambleGate? gate,
+            out RespRequest retained,
+            CancellationToken cancellationToken)
+        {
+            if (handler is null) throw new ArgumentNullException(nameof(handler));
+            flags = flags.WithDefaultCategory(request.Command); // see the note in SendAsync
+            var executor = context.Executor ?? throw new InvalidOperationException("No executor is configured for this context.");
+
+            // detached here for the same reason as above; retained before anything is sent, so the send
+            // cannot release the buffer first
+            DemandCacheFlags(flags, ref request);
+            var head = preamble.Detach(CommandFlags.CommandRetryAlways);
+            var body = request.Detach(flags, UncachedPrefix(executor, context.Cache, flags));
+            retained = Retain(in body);
             return Blocks(context)
                 ? SendPairBlocking(executor, head, body, gate, handler)
                 : AwaitPair(executor, head, body, gate, handler, cancellationToken);
@@ -771,8 +815,8 @@ namespace StackExchange.Redis
             ref RespRequestFrame request,
             CommandFlags flags,
             IRespHandler<TResult> handler,
-            IRespPreambleGate? gate = null,
-            CancellationToken cancellationToken = default)
+            IRespPreambleGate? gate,
+            CancellationToken cancellationToken)
         {
             if (handler is null) throw new ArgumentNullException(nameof(handler));
             flags = flags.WithDefaultCategory(request.Command); // see the note in SendAsync
@@ -784,6 +828,50 @@ namespace StackExchange.Redis
                 ? SendPairBlocking(executor, preamble, body, gate, handler)
                 : AwaitPair(executor, preamble, body, gate, handler, cancellationToken);
         }
+
+        /// <summary>
+        /// As above, and also hands back a reference of the caller's own to the rendered request; see the
+        /// overload that takes the preamble as a frame.
+        /// </summary>
+        /// <typeparam name="TResult">What parsing the request's reply produces.</typeparam>
+        /// <param name="context">The context to send through.</param>
+        /// <param name="preamble">A request over a fixed buffer - a cached rendering, typically.</param>
+        /// <param name="request">The request whose reply the caller wants.</param>
+        /// <param name="flags">The request's flags.</param>
+        /// <param name="handler">Turns the request's reply into a result.</param>
+        /// <param name="gate">If set, decides at write time whether the preamble is still needed.</param>
+        /// <param name="retained">The rendered request, which the caller must dispose exactly once.</param>
+        /// <param name="cancellationToken">Reserved; must not be cancellable yet.</param>
+        internal static ValueTask<TResult> SendWithPreambleAsync<TResult>(
+            this RespContext context,
+            RespRequest preamble,
+            ref RespRequestFrame request,
+            CommandFlags flags,
+            IRespHandler<TResult> handler,
+            IRespPreambleGate? gate,
+            out RespRequest retained,
+            CancellationToken cancellationToken)
+        {
+            if (handler is null) throw new ArgumentNullException(nameof(handler));
+            flags = flags.WithDefaultCategory(request.Command); // see the note in SendAsync
+            var executor = context.Executor ?? throw new InvalidOperationException("No executor is configured for this context.");
+
+            DemandCacheFlags(flags, ref request);
+            var body = request.Detach(flags, UncachedPrefix(executor, context.Cache, flags));
+            retained = Retain(in body);
+            return Blocks(context)
+                ? SendPairBlocking(executor, preamble, body, gate, handler)
+                : AwaitPair(executor, preamble, body, gate, handler, cancellationToken);
+        }
+
+        /// <summary>A second reference to a freshly detached request, or a copy if it has no lease.</summary>
+        /// <remarks>
+        /// A request detached from a rendered frame always owns a lease, so the copy is a backstop rather
+        /// than a path: if that ever changes, the caller still gets bytes of its own rather than a borrowed
+        /// view of a buffer the send is about to release.
+        /// </remarks>
+        private static RespRequest Retain(in RespRequest body)
+            => body.TryRetain(out var retained) ? retained : body.CopyForCacheKey();
 
         /// <summary>
         /// <see cref="AwaitPair"/> for a <see cref="RespContext.Blocking"/> context: the same cases, each sent and

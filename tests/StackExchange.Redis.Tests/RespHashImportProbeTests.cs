@@ -190,7 +190,7 @@ public partial class RespHashImportProbeTests(ITestOutputHelper output, SharedCo
                 // Boolean rather than Result: +OK is the reply, and a typed handler is what a real command
                 // group would use - the probe should not take an easier route than the thing it stands in for
                 Assert.True(await ctx.Raw.SendWithPreambleAsync(
-                    ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate));
+                    ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate, CancellationToken.None));
             }
             finally
             {
@@ -260,7 +260,7 @@ public partial class RespHashImportProbeTests(ITestOutputHelper output, SharedCo
                     {
                         gun.SignalAndWait();
                         return ctx.Raw.SendWithPreambleAsync(
-                            ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate).AsTask();
+                            ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate, CancellationToken.None).AsTask();
                     }
                     finally
                     {

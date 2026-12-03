@@ -1,6 +1,7 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using StackExchange.Redis.Protocol;
 using Xunit;
@@ -44,7 +45,7 @@ public partial class RespHashImportProbeTests
                     ValueTask<bool> sent;
                     try
                     {
-                        sent = ctx.Raw.SendWithPreambleAsync(ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate);
+                        sent = ctx.Raw.SendWithPreambleAsync(ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate, CancellationToken.None);
                     }
                     finally
                     {

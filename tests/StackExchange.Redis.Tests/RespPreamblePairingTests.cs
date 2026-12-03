@@ -121,7 +121,7 @@ public class RespPreamblePairingTests
             try
             {
                 var pending = context.Raw.Blocking().SendWithPreambleAsync(
-                    ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate);
+                    ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate, CancellationToken.None);
                 return (pending.IsCompleted, Value: pending.IsCompletedSuccessfully && pending.Result, gate.Established);
             }
             finally
@@ -180,7 +180,7 @@ public class RespPreamblePairingTests
             try
             {
                 pending = context.Raw.SendWithPreambleAsync(
-                    ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate);
+                    ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate, CancellationToken.None);
             }
             finally
             {
@@ -263,7 +263,7 @@ public class RespPreamblePairingTests
             try
             {
                 return context.Raw.SendWithPreambleAsync(
-                    ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate).AsTask();
+                    ref preamble, ref request, CommandFlags.None, RespHandlers.Boolean, gate, CancellationToken.None).AsTask();
             }
             finally
             {
