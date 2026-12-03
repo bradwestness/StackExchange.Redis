@@ -46,10 +46,7 @@ public class SubscriptionRestoreRaceTests(ITestOutputHelper output)
             Assert.Equal(1, Volatile.Read(ref server.FirstSubscribeCount));
             Assert.Equal(0, Volatile.Read(ref server.SecondSubscribeCount));
             Assert.Same(firstServer, subscription.GetAnyCurrentServer());
-            // deferred, but counted as a pending change, not "no change" - except that a fire-and-forget subscribe
-            // records its server when it is sent rather than when it is acknowledged (so that a flush finds the
-            // right socket), which the second restore then reads as already subscribed
-            Assert.Equal(fireAndForget ? 0 : 1, await second);
+            Assert.Equal(1, await second); // deferred, but counted as a pending change, not "no change"
         }
         finally
         {

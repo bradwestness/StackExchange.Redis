@@ -110,6 +110,12 @@ sub.Publish("messages", "hello");
 
 This will (virtually instantaneously) write `"hello"` to the console of the subscribed process. As before, both channel-names and messages can be binary.
 
+If subscribing fails, `Subscribe`/`SubscribeAsync` throws, but the handler stays registered regardless.
+- **Failures that can pass** (the server declines with `BUSY`, `LOADING`, `TRYAGAIN` and the like, the call times out, or the connection fails): the `ConnectionMultiplexer` keeps trying to subscribe in the background, about once per heartbeat, until it succeeds or you unsubscribe the handler.
+- **Failures that would recur every time** (for example `NOPERM` from an ACL): these aren't retried. Fix the cause, then subscribe again, or unsubscribe the handler.
+
+Either way, don't retry the call with the same handler: that registers the handler a second time, and each message is then delivered to it twice. `sub.SubscribedEndpoint(channel)` returns the server that last confirmed the subscription, or `null` if none has yet.
+
 Please also see [Pub / Sub Message Order](PubSubOrder) for guidance on sequential versus concurrent message processing.
 
 Accessing individual servers

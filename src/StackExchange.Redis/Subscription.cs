@@ -86,6 +86,8 @@ public partial class ConnectionMultiplexer
         private void OnSubscribeFailed(RedisSubscriber subscriber, in RedisChannel channel, ServerEndPoint server, Exception fault)
         {
             var multiplexer = subscriber.multiplexer;
+            if (!IsRetired) multiplexer.OnSubscribeAttemptFailed(fault); // the heartbeat retries it, if it can pass
+
             if (IsRetired)
             {
                 // retired while it was in flight, and it may yet have registered (a timeout says nothing either way):
@@ -199,6 +201,19 @@ public partial class ConnectionMultiplexer
         /// </summary>
         /// <param name="server">The server.</param>
         internal abstract bool DoesNotWantServer(ServerEndPoint server);
+
+        /// <summary>
+        /// Retry the subscribe, if this subscription is still wanted but has no server, on a server whose subscription
+        /// connection is up; see <see cref="ConnectionMultiplexer.RetryFailedSubscriptions"/>.
+        /// </summary>
+        /// <param name="subscriber">Sends it.</param>
+        /// <param name="channel">The channel or pattern.</param>
+        internal abstract void RetryFailedSubscribe(RedisSubscriber subscriber, in RedisChannel channel);
+
+        /// <summary>Whether <paramref name="server"/>'s subscription connection is up, as the core sees it.</summary>
+        /// <param name="server">The server.</param>
+        private protected static bool IsSubscriptionUp(ServerEndPoint server)
+            => server.Multiplexer.Connections.IsSubscriptionConnected(server.EndPoint);
 
         /// <summary>Re-issue the unsubscribe for every server this retired subscription may still be registered on.</summary>
         /// <param name="multiplexer">Sends them.</param>
@@ -479,15 +494,24 @@ public partial class ConnectionMultiplexer
                     _subscribed = true;
                     Volatile.Write(ref _sendingSince, Environment.TickCount);
                     _sendingVia = server;
-                    return Settle(
-                        context.SubscribeAsync(target, Flags | flags),
+
+                    // Never sent as fire-and-forget either, for the same reason as the unsubscribe below: fire-and-forget
+                    // completes when written, so a declined subscribe (the restore after a reconnect is one) would go
+                    // unseen, and nothing would retry it. A caller who declined the outcome still does not wait.
+                    var subscribeFlags = Flags | flags;
+                    var placing = Settle(
+                        context.SubscribeAsync(target, subscribeFlags & ~CommandFlags.FireAndForget),
                         this,
                         server,
                         place: true,
                         subscriber: subscriber,
                         placed: target,
                         command: command,
-                        flags: Flags | flags);
+                        flags: subscribeFlags);
+                    if ((subscribeFlags & CommandFlags.FireAndForget) == 0) return placing;
+
+                    _ = placing.ObserveErrors();
+                    return Task.CompletedTask;
                 }
 
                 // Never sent as fire-and-forget, even when the caller asked for that: a declined unsubscribe leaves
@@ -844,6 +868,25 @@ public partial class ConnectionMultiplexer
             return IsConnectedAny();
         }
 
+        internal override void RetryFailedSubscribe(RedisSubscriber subscriber, in RedisChannel channel)
+        {
+            if (IsRetired || IsConnectedAny()) return;
+
+            var multiplexer = subscriber.multiplexer;
+            var server = SelectServer(multiplexer, channel, SubscriptionAction.Subscribe, CommandFlags.None);
+            if (server is null || !IsSubscriptionUp(server))
+            {
+                // restored when that subscription connection reconnects; but if that server is never coming back, a
+                // later heartbeat may select one that is up
+                multiplexer.MarkSubscribeRetryOwed();
+                return;
+            }
+
+            // an internal restore: it defers to any attempt already in flight, and a failure is observed (and so retried
+            // at the next heartbeat) by the settle path
+            _ = EnsureSubscribedToServerAsync(subscriber, channel, CommandFlags.None, internalCall: true, server).ObserveErrors();
+        }
+
         internal override bool TryConsumePendingUnsubscribe(ServerEndPoint server)
             => Interlocked.CompareExchange(ref _pendingUnsubscribeVia, null, server) == server;
 
@@ -1035,6 +1078,21 @@ public partial class ConnectionMultiplexer
         }
 
         internal override void RecordRetiringEndpoint(ServerEndPoint server) => AddEndpoint(server);
+
+        internal override void RetryFailedSubscribe(RedisSubscriber subscriber, in RedisChannel channel)
+        {
+            if (IsRetired) return;
+
+            foreach (var server in subscriber.multiplexer.GetServerSnapshot())
+            {
+                // nodes whose subscription connection is down are restored when it reconnects; a duplicate subscribe (one
+                // merely slow to be acknowledged) is harmless, since the server treats it as a no-op
+                if (IsSubscriptionUp(server) && GetSubscriptionChange(server, CommandFlags.None) == SubscriptionAction.Subscribe)
+                {
+                    _ = SendAsync(subscriber, channel, SubscriptionAction.Subscribe, CommandFlags.None, server).ObserveErrors();
+                }
+            }
+        }
 
         internal override bool DoesNotWantServer(ServerEndPoint server) => !ShouldBeConnected(server);
 

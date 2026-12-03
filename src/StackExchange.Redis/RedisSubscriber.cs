@@ -19,6 +19,74 @@ namespace StackExchange.Redis
         // retired subscriptions the server may still hold (an unsubscribe was declined, timed out, never written, or
         // deferred), until an unsubscribe is confirmed or the connection drops; see ProcessRetiringSubscriptions
         private readonly ConcurrentDictionary<Subscription, RedisChannel> _retiringSubscriptions = new();
+        private int _subscribeRetryOwed; // a subscribe attempt failed since the last RetryFailedSubscriptions
+        private int _subscribeRetryErrorReported; // an exception in the retry sweep has been reported since it last ran clean
+
+        /// <summary>
+        /// Record that a subscribe attempt failed, so that the next heartbeat retries it, when the failure is one that can
+        /// pass; see <see cref="RetryFailedSubscriptions"/>.
+        /// </summary>
+        internal void OnSubscribeAttemptFailed(Exception? fault)
+        {
+            if (IsTransientSubscribeFault(fault)) MarkSubscribeRetryOwed();
+        }
+
+        // a subscription still wants a server: look again at the next heartbeat
+        internal void MarkSubscribeRetryOwed() => Volatile.Write(ref _subscribeRetryOwed, 1);
+
+        /// <summary>
+        /// Whether a failed subscribe is worth retrying: it timed out or was never written, its connection failed, or the
+        /// server refused it because of its own state at the time (<c>BUSY</c>, <c>LOADING</c>, <c>TRYAGAIN</c> and so on).
+        /// Anything else (<c>NOPERM</c>, say) would fail the same way every time.
+        /// </summary>
+        internal static bool IsTransientSubscribeFault(Exception? fault)
+        {
+            while (fault is AggregateException { InnerExceptions.Count: 1 } aggregate) fault = aggregate.InnerExceptions[0];
+            return fault switch
+            {
+                null or OperationCanceledException => true, // cancelled: never ran
+                RedisTimeoutException or TimeoutException or RedisConnectionException => true,
+                RedisServerException => new Availability.FaultContext(fault).NotApplied,
+                _ => false,
+            };
+        }
+
+        /// <summary>
+        /// Retry, from the heartbeat, the subscriptions a failed subscribe left without a server (#3371).
+        /// </summary>
+        /// <remarks>
+        /// A failed subscribe keeps its handler registered: the server may have applied it with only the reply lost, and
+        /// the registration is what restores the subscription when the subscription connection is replaced. Until then,
+        /// though, nothing retried it while that connection stayed up, so a subscribe declined with <c>BUSY</c> (say) left
+        /// the caller deaf indefinitely. This runs only after a failure, retries at most once per heartbeat, and only where
+        /// the subscription connection is up; one that is down restores its subscriptions when it reconnects. Only failures
+        /// that can pass are retried (see <see cref="IsTransientSubscribeFault"/>); a retry that fails that way records
+        /// another, so retries continue for as long as the server declines.
+        /// </remarks>
+        internal void RetryFailedSubscriptions()
+        {
+            if (_isDisposed || Interlocked.Exchange(ref _subscribeRetryOwed, 0) == 0) return;
+
+            var subscriber = DefaultSubscriber;
+            bool clean = true;
+            foreach (var pair in subscriptions)
+            {
+                try
+                {
+                    pair.Value.RetryFailedSubscribe(subscriber, pair.Key);
+                }
+                catch (Exception ex)
+                {
+                    clean = false;
+                    OnSubscribeAttemptFailed(ex);
+
+                    // report a fault that keeps recurring once, not on every heartbeat
+                    if (!_isDisposed && Interlocked.Exchange(ref _subscribeRetryErrorReported, 1) == 0) OnInternalError(ex);
+                }
+            }
+
+            if (clean) Volatile.Write(ref _subscribeRetryErrorReported, 0);
+        }
 
         internal ConcurrentDictionary<RedisChannel, Subscription> GetSubscriptions() => subscriptions;
         ConcurrentDictionary<RedisChannel, Subscription> IInternalConnectionMultiplexer.GetSubscriptions() => GetSubscriptions();
