@@ -76,7 +76,8 @@ namespace StackExchange.Redis
         RESPite.Transports.DuplexTransport transport,
         RespRedirectRouter router,
         bool includeDetailInExceptions = true,
-        System.Buffers.MemoryPool<byte>? receiveBufferPool = null)
+        System.Buffers.MemoryPool<byte>? receiveBufferPool = null,
+        Func<EndPoint, RespPayloadOperation, bool>? onReplicaLoading = null)
         : RespConnection(transport, receiveBufferPool), IRespPreambleTarget
     {
         private HashSet<long>? _claims;
@@ -452,6 +453,18 @@ namespace StackExchange.Redis
                     // no sentinel to ask: re-read roles now
                     demoted.OnReadOnlyReply();
                 }
+            }
+
+            // A replica still loading its dataset cannot serve anything, and a command the client chose it for can be
+            // served elsewhere: the owner leaves the replica out of selection for a while and, when the command was
+            // routed rather than pinned, re-issues it - the same read-loop re-send a -MOVED gets (main #3382).
+            if (onReplicaLoading is not null
+                && frame.Length > 1 && (RespPrefix)frame[0] == RespPrefix.SimpleError && frame.Slice(1).StartsWith("LOADING"u8)
+                && message is RespPayloadOperation loading
+                && Server is { IsReplica: true } replica
+                && onReplicaLoading(replica.EndPoint, loading))
+            {
+                return true; // ours now; the operation must not be completed with the LOADING error
             }
 
             // one byte of work for every reply that is not an error, which is nearly all of them

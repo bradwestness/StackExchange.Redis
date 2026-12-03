@@ -23,7 +23,12 @@ internal static class CommandFlagsInternal
         // filled. On the wire it is NOTHING, which is the reason it is a separate bit: CacheOptOut also
         // tells a tracking server not to track the key, and a CLIENT CACHING NO in front of every HPTTL
         // would cost more than the tracking entry it saves. See CommandFlagsExtensions.NeverCached.
-        NeverCachedFlag = (CommandFlags)(1 << 22);
+        NeverCachedFlag = (CommandFlags)(1 << 22),
+        // "routed" (bit 25): stamped by the multiplexer's router on everything it chose an endpoint for, so the
+        // read loop can tell a command the client placed from one the caller pinned (IServer, a connection-bound
+        // context). Only a routed command may be moved elsewhere when a replica answers -LOADING; a pinned one
+        // asked for THAT server, and gets that server's answer. Never caller-selectable.
+        RoutedFlag = (CommandFlags)(1 << 25);
 
     /// <summary>The caller-facing client-cache field: two bits, three meanings, both set reserved.</summary>
     internal const CommandFlags MaskClientCache = CommandFlags.CacheOptIn | CommandFlags.CacheOptOut;

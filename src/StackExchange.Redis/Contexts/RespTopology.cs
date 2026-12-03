@@ -420,10 +420,44 @@ namespace StackExchange.Redis
         /// selectable, and one that is connected may still be retiring.
         /// </remarks>
         internal bool IsSelectable(EndPoint endpoint)
-            => endpoint is not null && !_unselectable.ContainsKey(endpoint);
+            => endpoint is not null && !_unselectable.ContainsKey(endpoint) && !IsLoadingSuppressed(endpoint);
 
         /// <summary>Whether anything at all is currently barred, so the common case can skip the check.</summary>
-        internal bool HasUnselectable => !_unselectable.IsEmpty;
+        internal bool HasUnselectable => !_unselectable.IsEmpty || !_loadingUntil.IsEmpty;
+
+        /// <summary>How long a replica that answered <c>-LOADING</c> is left out of selection.</summary>
+        /// <remarks>
+        /// A probe interval rather than a state: nothing tells the client when loading ends, so the replica is
+        /// simply offered work again once the window passes, and a replica still loading answers <c>-LOADING</c>
+        /// again and re-opens it. The figure is main's (#3382).
+        /// </remarks>
+        internal const int LoadingProbeIntervalMilliseconds = 2000;
+
+        // endpoint => the Environment.TickCount at which it may be selected again; empty in the common case, so
+        // the selectability check costs one IsEmpty read until a replica has actually said -LOADING
+        private readonly ConcurrentDictionary<EndPoint, int> _loadingUntil = new();
+
+        /// <summary>Leave a replica that answered <c>-LOADING</c> out of selection for a probe interval.</summary>
+        /// <param name="endpoint">The replica.</param>
+        /// <remarks>
+        /// A decision the client makes about a server, so pushed here like the others - but timed, which the
+        /// others are not, and kept apart from them so that expiring it cannot clear a retirement.
+        /// </remarks>
+        internal void SuppressWhileLoading(EndPoint endpoint)
+        {
+            if (endpoint is null) return;
+            _loadingUntil[endpoint] = unchecked(Environment.TickCount + LoadingProbeIntervalMilliseconds);
+        }
+
+        private bool IsLoadingSuppressed(EndPoint endpoint)
+        {
+            if (_loadingUntil.IsEmpty || !_loadingUntil.TryGetValue(endpoint, out var until)) return false;
+            if (unchecked(Environment.TickCount - until) < 0) return true;
+
+            // expired: remove THIS entry only, so a refresh that raced in is kept
+            ((ICollection<KeyValuePair<EndPoint, int>>)_loadingUntil).Remove(new KeyValuePair<EndPoint, int>(endpoint, until));
+            return false;
+        }
 
         /// <summary>Record whether an endpoint may be chosen for new work.</summary>
         /// <param name="endpoint">The endpoint.</param>

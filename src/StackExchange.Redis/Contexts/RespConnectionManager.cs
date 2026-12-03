@@ -475,6 +475,16 @@ namespace StackExchange.Redis
 
             if (wantsReplica && PickReplica(_topology.Replicas) is { } replica) return replica;
 
+            // ...and a DEMAND with replicas known but none selectable (every one loading, retiring) is unsatisfiable,
+            // not a reason to serve the read from the primary - the fall-through below would pick whatever is
+            // selectable, which then is the primary. Only where roles ARE known: with none learned (a single
+            // configured endpoint) the selector's answer is all there is, and that is left as it was.
+            if (CommandFlagsInternal.GetPrimaryReplicaFlags(flags) == CommandFlags.DemandReplica
+                && !command.IsPrimaryOnly() && _topology.Replicas.Length != 0)
+            {
+                return null;
+            }
+
             // A primary-only command sent with PreferReplica goes to the primary, which the shipped core
             // arranged by rewriting the flags before the selector saw them (Message.SetPrimaryOnly; main #3291,
             // #2821): the selector honours the preference as written, and the pre-send check would then refuse
@@ -1129,7 +1139,8 @@ namespace StackExchange.Redis
                 (in RespRedirect redirect, RespPayloadOperation operation)
                     => coreRef.TryGetTarget(out var core) && core.Follow(endpoint, in redirect, operation),
                 config.IncludeDetailInExceptions,
-                config.ResponseBufferPool)
+                config.ResponseBufferPool,
+                (from, operation) => coreRef.TryGetTarget(out var core) && core.OnReplicaLoading(from, operation))
             {
                 // before anything is written: the handshake is the first sender
                 CombineWrites = ConnectionMultiplexer.CombineWrites,
@@ -1714,6 +1725,73 @@ namespace StackExchange.Redis
             }
 
             return _router.TryFollowRedirect(in redirect, operation);
+        }
+
+        /// <summary>A replica answered <c>-LOADING</c>: stop choosing it for a while, and move the command if it may be moved.</summary>
+        /// <param name="from">The replica.</param>
+        /// <param name="operation">The command it refused.</param>
+        /// <returns>True when the command was re-issued elsewhere, and so must not complete with the error.</returns>
+        /// <remarks>
+        /// <para>
+        /// The port of main #3382 (issue #1913). A replica re-syncing - or one restarted with
+        /// <c>replica-serve-stale-data no</c> - answers every command <c>-LOADING</c> for as long as the load takes,
+        /// and a <see cref="CommandFlags.PreferReplica"/> read kept being routed to it. The suppression applies to
+        /// every LOADING reply, pinned or not, because it is a fact about the server; the re-issue only to a command
+        /// the router placed (<see cref="CommandFlagsInternal.RoutedFlag"/>), since one sent through <c>IServer</c>
+        /// asked for this server and gets its answer.
+        /// </para>
+        /// <para>
+        /// No loop to guard against: the replica is out of selection before the next one is chosen, so a re-issue
+        /// never comes back here, and every hop removes a replica - the primary, which is never suppressed, ends it.
+        /// </para>
+        /// </remarks>
+        private bool OnReplicaLoading(EndPoint from, RespPayloadOperation operation)
+        {
+            _topology.SuppressWhileLoading(from);
+            if (!CanReissueAfterLoading(operation)) return false;
+
+            var flags = operation.Flags;
+            EndPoint? next;
+            try
+            {
+                var slot = operation.Slot;
+                next = _topology.RoutesBySlot && slot != ServerSelectionStrategy.NoSlot && slot != ServerSelectionStrategy.MultipleSlots
+                    ? EndpointForSlot(slot, operation.Command, flags)
+                    : EndpointForAny(operation.Command, flags);
+            }
+            catch
+            {
+                return false; // nowhere better to send it; the error stands
+            }
+
+            if (next is null || Equals(next, from)) return false;
+
+            // a DEMANDED replica read is not served by the primary just because every replica is loading
+            if (CommandFlagsInternal.GetPrimaryReplicaFlags(flags) == CommandFlags.DemandReplica
+                && _topology.RoleOf(next) != RespEndpointRole.Replica)
+            {
+                return false;
+            }
+
+            return Endpoint(next).TryResend(operation);
+        }
+
+        /// <summary>Whether a command refused with <c>-LOADING</c> may be sent somewhere else.</summary>
+        /// <param name="operation">The command.</param>
+        private static bool CanReissueAfterLoading(RespPayloadOperation operation)
+        {
+            var flags = operation.Flags;
+            if ((flags & CommandFlagsInternal.RoutedFlag) == 0) return false; // pinned: IServer, a bound connection
+            if ((flags & (CommandFlagsInternal.InternalCallFlag | CommandFlags.NoRedirect | CommandFlagsInternal.CommandServerSpecific)) != 0)
+            {
+                return false;
+            }
+
+            return operation.Command switch
+            {
+                RedisCommand.MULTI or RedisCommand.EXEC or RedisCommand.DISCARD or RedisCommand.WATCH or RedisCommand.UNWATCH => false,
+                _ => !IsSubscriptionCommand(operation.Command),
+            };
         }
 
         private static bool IsSubscriptionCommand(RedisCommand command)

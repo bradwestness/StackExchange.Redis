@@ -139,6 +139,29 @@ namespace StackExchange.Redis.Protocol
         /// </remarks>
         public bool IsOwned => _lease is not null;
 
+        /// <summary>The same request with different flags.</summary>
+        /// <param name="flags">The flags.</param>
+        internal RespRequest WithFlags(CommandFlags flags)
+            => flags == Flags ? this : new RespRequest(this, flags);
+
+        // the same bytes, lease and metadata - including the hash, which there is no reason to recompute - with
+        // different flags; a struct copy, so the lease is shared exactly as passing the request by value shares it
+        private RespRequest(in RespRequest source, CommandFlags flags)
+        {
+            _array = source._array;
+            Prefix = source.Prefix;
+            _lease = source._lease;
+            _offset = source._offset;
+            _length = source._length;
+            _hash = source._hash;
+            _keyMarks = source._keyMarks;
+            Slot = source.Slot;
+            ArgCount = source.ArgCount;
+            Flags = flags;
+            Command = source.Command;
+            Database = source.Database;
+        }
+
         /// <summary>This request if it owns its bytes; otherwise an owned copy (a lease over a rented array).</summary>
         /// <returns>A request that may outlive the frame a borrowed one was viewing.</returns>
         /// <remarks>For a borrowed view handed to something that turns out to hold it past the call.</remarks>

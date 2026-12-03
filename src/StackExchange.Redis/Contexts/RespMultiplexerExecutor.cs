@@ -235,11 +235,11 @@ namespace StackExchange.Redis
             RespRequest request,
             IRespPreambleGate? gate,
             CancellationToken cancellationToken = default)
-            => Route(in request).SendAsync(preamble, request, gate, cancellationToken);
+            => Route(in request).SendAsync(preamble, Routed(in request), gate, cancellationToken);
 
         /// <inheritdoc/>
         internal override RespPayload Send(RespRequest preamble, RespRequest request, IRespPreambleGate? gate)
-            => Route(in request).Send(preamble, request, gate);
+            => Route(in request).Send(preamble, Routed(in request), gate);
 
         /// <inheritdoc/>
         internal override bool CanWriteRuns
@@ -317,11 +317,11 @@ namespace StackExchange.Redis
             => Route(in preamble).SendPreamble(preamble, gate);
 
         /// <inheritdoc/>
-        public override RespPayload Send(in RespRequest request) => Route(in request).Send(in request);
+        public override RespPayload Send(in RespRequest request) => Route(in request).Send(Routed(in request));
 
         /// <inheritdoc/>
         public override ValueTask<RespPayload> SendAsync(RespRequest request, CancellationToken cancellationToken = default)
-            => Route(in request).SendAsync(request, cancellationToken);
+            => Route(in request).SendAsync(Routed(in request), cancellationToken);
 
         /// <inheritdoc/>
         /// <remarks>Routing can refuse (cross-slot, a write demanded of a replica); that is a faulted task, not a throw.</remarks>
@@ -342,7 +342,7 @@ namespace StackExchange.Redis
             // the router says it copies (so it may be handed a borrowed view); a target that does not copy is
             // given an owned request instead, made here while the caller's frame is still alive
             if (!target.CopiesRequestOnSend) request = request.ToOwned();
-            return target.SendTypedAsync(request, handler, cancellationToken);
+            return target.SendTypedAsync(Routed(in request), handler, cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -364,8 +364,19 @@ namespace StackExchange.Redis
             }
 
             if (!target.CopiesRequestOnSend) request = request.ToOwned();
-            return target.SendVoidAsync(request, handler, cancellationToken);
+            return target.SendVoidAsync(Routed(in request), handler, cancellationToken);
         }
+
+        /// <summary>The request as sent by the router: the same bytes, marked as placed rather than pinned.</summary>
+        /// <param name="request">The request.</param>
+        /// <remarks>
+        /// <b>The one thing that tells the read loop this command may go elsewhere.</b> A replica answering
+        /// <c>-LOADING</c> cannot serve it, and a command the client chose the server for can be re-issued to one
+        /// that can (main #3382); a command sent through <c>IServer</c> reaches the endpoint executor directly,
+        /// never through here, so it carries no mark and keeps the answer of the server it asked for.
+        /// </remarks>
+        private static RespRequest Routed(in RespRequest request)
+            => request.WithFlags(request.Flags | CommandFlagsInternal.RoutedFlag);
 
         /// <summary>Pick the endpoint for one command.</summary>
         /// <param name="request">The rendered request, carrying its combined slot.</param>
