@@ -470,6 +470,53 @@ namespace StackExchange.Redis
 
         private static readonly RespScanPageHandler<RedisKey> KeyScanHandler = new(static (ref RespReader r) => r.ReadRedisKey());
 
+        IEnumerable<RedisKey> IServer.BlessedKeys(BlessFlags bless, int database, int pageSize, long cursor, int pageOffset, CommandFlags flags)
+            => BlessedKeysAsync(bless, database, pageSize, cursor, pageOffset, flags);
+
+        IAsyncEnumerable<RedisKey> IServer.BlessedKeysAsync(BlessFlags bless, int database, int pageSize, long cursor, int pageOffset, CommandFlags flags)
+            => BlessedKeysAsync(bless, database, pageSize, cursor, pageOffset, flags);
+
+        /// <summary><c>BLESS SCAN</c> over this server's blessed keys; the reply is the same <c>[cursor, [keys...]]</c> shape as <c>SCAN</c>.</summary>
+        /// <remarks>
+        /// Validated eagerly rather than on the first page, and <c>COUNT</c> is always sent: the server's own
+        /// default for <c>BLESS SCAN</c> (1024) is not <c>SCAN</c>'s, so "the default page size" would mean a
+        /// different thing here than the parameter's default says.
+        /// </remarks>
+        private RespScanEnumerable<RedisKey> BlessedKeysAsync(BlessFlags bless, int database, int pageSize, long cursor, int pageOffset, CommandFlags flags)
+            => BlessedKeysScan(Context.Raw.WithDatabase(multiplexer.ApplyDefaultDatabase(database)), bless, pageSize, cursor, pageOffset, flags);
+
+        /// <inheritdoc cref="BlessedKeysAsync(BlessFlags, int, int, long, int, CommandFlags)"/>
+        /// <remarks>
+        /// The database is explicit in <paramref name="context"/>, as for <c>KEYS</c>/<c>SCAN</c>: a server
+        /// context carries none of its own.
+        /// </remarks>
+        internal static RespScanEnumerable<RedisKey> BlessedKeysScan(RespContext context, BlessFlags bless, int pageSize, long cursor, int pageOffset, CommandFlags flags)
+        {
+            if (pageSize <= 0) throw new ArgumentOutOfRangeException(nameof(pageSize));
+            Keys.ValidateBless(bless, nameof(bless));
+
+            return new RespScanEnumerable<RedisKey>(
+                (position, token) =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    var frame = BlessScanFrame(context, position, bless, pageSize);
+                    return context.SendAsync(ref frame, flags.WithScanCursorCategory(position), KeyScanHandler, RespScan.ForSend(context, token));
+                },
+                position =>
+                {
+                    var frame = BlessScanFrame(context, position, bless, pageSize);
+                    return context.Send(ref frame, flags.WithScanCursorCategory(position), KeyScanHandler, default);
+                },
+                cursor,
+                pageSize,
+                pageOffset,
+                default);
+        }
+
+        /// <summary><c>BLESS SCAN cursor flag... COUNT n</c>.</summary>
+        private static RespRequestFrame BlessScanFrame(RespContext context, long cursor, BlessFlags bless, int count)
+            => context.Render($"{RedisCommand.BLESS}{RespLiterals.BlessScan}{cursor}{Keys.AsBlessTokens(bless)}{RespLiterals.Count}{count}");
+
         public DateTime LastSave(CommandFlags flags = CommandFlags.None)
             => Wait(Context.Diagnostics.LastSaveAsync(flags));
 

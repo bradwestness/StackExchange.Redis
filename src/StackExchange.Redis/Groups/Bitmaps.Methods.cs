@@ -114,6 +114,70 @@ public static partial class Bitmaps
             cancellationToken: cancellationToken);
     }
 
+    /// <summary>BITRANGEINTARRAY: the offsets of every bit with the given value in a range.</summary>
+    /// <param name="bitmaps">The bitmap command group.</param>
+    /// <param name="key">The key to search.</param>
+    /// <param name="bit">The bit value to enumerate: <see langword="true"/> for set bits, <see langword="false"/> for clear ones (<c>ZEROS</c>).</param>
+    /// <param name="start">The inclusive start of the range; negative counts back from the end.</param>
+    /// <param name="end">The inclusive end of the range; negative counts back from the end.</param>
+    /// <param name="indexType">Whether the range is in bytes or in bits.</param>
+    /// <param name="limit">The most offsets to return (<c>LIMIT</c>); all of them when omitted.</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <remarks>
+    /// The offsets are always bit offsets, whichever <paramref name="indexType"/> the range was given in.
+    /// A missing key is an empty string, so it has no set bits - and, for the same reason, no clear ones.
+    /// </remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    public static ValueTask<ReadOnlyLease<long>> PositionsAsync(
+        this RespBitmaps bitmaps,
+        RedisKey key,
+        bool bit,
+        long start = 0,
+        long end = -1,
+        StringIndexType indexType = StringIndexType.Byte,
+        long? limit = null,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        var frame = PositionsCommand(bitmaps.Context, key, bit, start, end, indexType, limit);
+        return bitmaps.Context.SendAsync<ReadOnlyLease<long>>(ref frame, flags, cancellationToken: cancellationToken);
+    }
+
+    /// <summary>Positions, as an array, for the old <c>IDatabase</c> surface.</summary>
+    /// <remarks>
+    /// Internal sibling of <c>Positions</c>, for the reason <c>Hashes.ExpireArray</c> gives: <c>IDatabase</c>
+    /// promises an array the caller owns, so going via the lease would rent only to copy out of it.
+    /// </remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    internal static ValueTask<long[]> PositionsArray(
+        this RespBitmaps bitmaps,
+        RedisKey key,
+        bool bit,
+        long start = 0,
+        long end = -1,
+        StringIndexType indexType = StringIndexType.Byte,
+        long? limit = null,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        var frame = PositionsCommand(bitmaps.Context, key, bit, start, end, indexType, limit);
+        return bitmaps.Context.SendAsync<long[]>(ref frame, flags, cancellationToken: cancellationToken);
+    }
+
+    /// <summary>
+    /// <c>BITRANGEINTARRAY key start end [BIT] [LIMIT count] [ZEROS]</c>. The server takes the options in
+    /// any order; this always writes them in this one, and omits <c>BYTE</c>, the default, as BITCOUNT and
+    /// BITPOS do.
+    /// </summary>
+    private static RespRequestFrame PositionsCommand(RespContext context, RedisKey key, bool bit, long start, long end, StringIndexType indexType, long? limit)
+    {
+        if (limit < 0) throw new ArgumentOutOfRangeException(nameof(limit), "LIMIT can't be negative.");
+
+        return context.Render(
+            $"{RedisCommand.BITRANGEINTARRAY}{key}{start}{end}{AsFragment(indexType)}{RespLiterals.Limit.When(limit)}{limit}{RespLiterals.Zeros.When(!bit)}");
+    }
+
     /// <summary>BITOP: combine bitmaps into a destination key; the reply is the destination's length.</summary>
     /// <param name="bitmaps">The bitmap command group.</param>
     /// <param name="operation">The operation to apply.</param>

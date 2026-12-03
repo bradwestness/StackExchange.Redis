@@ -430,4 +430,230 @@ public static partial class Sets
 
     private static readonly RespScanPageHandler<RedisValue> ValueScanHandler
         = new(static (ref RespReader r) => r.ReadRedisValue());
+
+    // ---- per-member expiration (Redis 8.12) --------------------------------------------------------
+
+    /// <summary>SADDEX: add a member with an expiration of its own.</summary>
+    /// <param name="sets">The set command group.</param>
+    /// <param name="key">The key to write.</param>
+    /// <param name="value">The member to add.</param>
+    /// <param name="expiry">When the member should expire; default for no expiration, <see cref="Expiration.KeepTtl"/> to leave an existing member's deadline alone.</param>
+    /// <param name="when">Whether the member must already exist (<c>MXX</c>), or must not (<c>MNX</c>).</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <remarks>
+    /// <para>
+    /// <b>Named apart from <c>Add</c></b>, as <c>Hashes.SetWithExpiry</c> is from <c>Set</c>, and for the
+    /// same reason: the replies answer different questions. <c>SADD</c> counts the members that were
+    /// <i>new</i>; <c>SADDEX</c> says whether the write <i>happened</i>.
+    /// </para>
+    /// <para>
+    /// <see cref="Expiration.Persist"/> has no spelling here - removing a member's deadline is
+    /// <c>Persist</c> - and <c>ENX</c> is not a <c>SADDEX</c> token.
+    /// </para>
+    /// </remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    public static ValueTask<bool> AddWithExpiryAsync(
+        this RespSets sets,
+        RedisKey key,
+        RedisValue value,
+        Expiration expiry,
+        When when = When.Always,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateAddExpiry(expiry);
+        return sets.Context.SendAsync<bool>(
+            $"{RedisCommand.SADDEX}{key}{AsMemberCondition(when)}{expiry}{RespLiterals.Members}{1}{value}",
+            flags.WithRetryCategory(when.AsRetryCategory()),
+            cancellationToken: cancellationToken);
+    }
+
+    /// <summary>SADDEX with several members, all or nothing.</summary>
+    /// <param name="sets">The set command group.</param>
+    /// <param name="key">The key to write.</param>
+    /// <param name="values">The members to add.</param>
+    /// <param name="expiry"><inheritdoc cref="AddWithExpiryAsync(RespSets, RedisKey, RedisValue, Expiration, When, CommandFlags, CancellationToken)" path="/param[@name='expiry']"/></param>
+    /// <param name="when"><inheritdoc cref="AddWithExpiryAsync(RespSets, RedisKey, RedisValue, Expiration, When, CommandFlags, CancellationToken)" path="/param[@name='when']"/></param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <remarks>
+    /// One member that fails <paramref name="when"/> vetoes the whole batch. An empty list is sent as
+    /// <c>MEMBERS 0</c> and left for the server to reject.
+    /// </remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    public static ValueTask<bool> AddWithExpiryAsync(
+        this RespSets sets,
+        RedisKey key,
+        ReadOnlySpan<RedisValue> values,
+        Expiration expiry,
+        When when = When.Always,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateAddExpiry(expiry);
+        return sets.Context.SendAsync<bool>(
+            $"{RedisCommand.SADDEX}{key}{AsMemberCondition(when)}{expiry}{RespLiterals.Members}{values.Length}{values}",
+            flags.WithRetryCategory(when.AsRetryCategory()),
+            cancellationToken: cancellationToken);
+    }
+
+    /// <summary>SEXPIRE, SPEXPIRE, SEXPIREAT or SPEXPIREAT: give members a deadline.</summary>
+    /// <param name="sets">The set command group.</param>
+    /// <param name="key">The key to write.</param>
+    /// <param name="members">The members to expire.</param>
+    /// <param name="expiry">The deadline, relative or absolute.</param>
+    /// <param name="when">The condition on the members' current deadlines.</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <remarks>
+    /// The same shape as <c>Hashes.Expire</c>: <see cref="Expiration"/> picks the command - relative or
+    /// absolute, and seconds whenever the deadline is a whole number of them - so four commands and two
+    /// <c>IDatabase</c> overloads are one method. <see cref="Expiration.KeepTtl"/> and
+    /// <see cref="Expiration.Persist"/> are not deadlines, and are refused.
+    /// </remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    public static ValueTask<ReadOnlyLease<ExpireResult>> ExpireAsync(
+        this RespSets sets,
+        RedisKey key,
+        ReadOnlySpan<RedisValue> members,
+        Expiration expiry,
+        ExpireWhen when = ExpireWhen.Always,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        var cmd = ExpireCommand(sets.Context, key, members, expiry, when);
+        return sets.Context.SendAsync<ReadOnlyLease<ExpireResult>>(ref cmd, flags.WithRetryCategory(when.AsRetryCategory()), cancellationToken: cancellationToken);
+    }
+
+    /// <summary>Expire, as an array, for the old <c>IDatabase</c> surface.</summary>
+    /// <remarks>
+    /// Internal sibling of <c>Expire</c>, for the reason <c>Hashes.ExpireArray</c> gives: <c>IDatabase</c>
+    /// promises an array the caller owns, so going via the lease would rent only to copy out of it.
+    /// </remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    internal static ValueTask<ExpireResult[]> ExpireArray(
+        this RespSets sets,
+        RedisKey key,
+        ReadOnlySpan<RedisValue> members,
+        Expiration expiry,
+        ExpireWhen when = ExpireWhen.Always,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        var cmd = ExpireCommand(sets.Context, key, members, expiry, when);
+        return sets.Context.SendAsync<ExpireResult[]>(ref cmd, flags.WithRetryCategory(when.AsRetryCategory()), cancellationToken: cancellationToken);
+    }
+
+    /// <summary>SPERSIST: remove the members' deadlines.</summary>
+    /// <param name="sets">The set command group.</param>
+    /// <param name="key">The key to write.</param>
+    /// <param name="members">The members to persist.</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    public static ValueTask<ReadOnlyLease<PersistResult>> PersistAsync(this RespSets sets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    {
+        var cmd = MembersCommand(sets.Context, RedisCommand.SPERSIST, key, members);
+        return sets.Context.SendAsync<ReadOnlyLease<PersistResult>>(ref cmd, flags, cancellationToken: cancellationToken);
+    }
+
+    /// <summary>Persist, as an array, for the old <c>IDatabase</c> surface.</summary>
+    /// <remarks><inheritdoc cref="ExpireArray" path="/remarks"/></remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    internal static ValueTask<PersistResult[]> PersistArray(this RespSets sets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    {
+        var cmd = MembersCommand(sets.Context, RedisCommand.SPERSIST, key, members);
+        return sets.Context.SendAsync<PersistResult[]>(ref cmd, flags, cancellationToken: cancellationToken);
+    }
+
+    /// <summary>SPTTL: how long the members have left, in milliseconds.</summary>
+    /// <param name="sets">The set command group.</param>
+    /// <param name="key">The key to read.</param>
+    /// <param name="members">The members to ask about.</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <remarks>
+    /// Always the millisecond command, as for <c>Hashes.GetTimeToLive</c>; and never cached, because a
+    /// countdown is stale the moment it is stored.
+    /// </remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    public static ValueTask<ReadOnlyLease<long>> GetTimeToLiveAsync(this RespSets sets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    {
+        var cmd = MembersCommand(sets.Context, RedisCommand.SPTTL, key, members);
+        return sets.Context.SendAsync<ReadOnlyLease<long>>(ref cmd, flags.NeverCached(), cancellationToken: cancellationToken);
+    }
+
+    /// <summary>GetTimeToLive, as an array, for the old <c>IDatabase</c> surface.</summary>
+    /// <remarks><inheritdoc cref="ExpireArray" path="/remarks"/></remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    internal static ValueTask<long[]> GetTimeToLiveArray(this RespSets sets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    {
+        var cmd = MembersCommand(sets.Context, RedisCommand.SPTTL, key, members);
+        return sets.Context.SendAsync<long[]>(ref cmd, flags.NeverCached(), cancellationToken: cancellationToken);
+    }
+
+    /// <summary>SPEXPIRETIME: when the members expire, as a Unix time in milliseconds.</summary>
+    /// <param name="sets">The set command group.</param>
+    /// <param name="key">The key to read.</param>
+    /// <param name="members">The members to ask about.</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <remarks>Cacheable, where <c>GetTimeToLive</c> is not, for the reason <c>Hashes.GetExpireDateTime</c> gives: a fixed instant does not drift.</remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    public static ValueTask<ReadOnlyLease<long>> GetExpireDateTimeAsync(this RespSets sets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    {
+        var cmd = MembersCommand(sets.Context, RedisCommand.SPEXPIRETIME, key, members);
+        return sets.Context.SendAsync<ReadOnlyLease<long>>(ref cmd, flags, cancellationToken: cancellationToken);
+    }
+
+    /// <summary>GetExpireDateTime, as an array, for the old <c>IDatabase</c> surface.</summary>
+    /// <remarks><inheritdoc cref="ExpireArray" path="/remarks"/></remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    internal static ValueTask<long[]> GetExpireDateTimeArray(this RespSets sets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    {
+        var cmd = MembersCommand(sets.Context, RedisCommand.SPEXPIRETIME, key, members);
+        return sets.Context.SendAsync<long[]>(ref cmd, flags, cancellationToken: cancellationToken);
+    }
+
+    /// <summary><c>SADDEX</c> takes neither <c>PERSIST</c> nor <c>ENX</c>; say so here rather than on the wire.</summary>
+    private static void ValidateAddExpiry(Expiration expiry)
+    {
+        if (expiry.IsPersist)
+        {
+            throw new ArgumentException("PERSIST is not supported by SADDEX; use Persist (SetMemberPersist) to remove member expirations.", nameof(expiry));
+        }
+
+        expiry.GetTokenCount(allowEnx: false);
+    }
+
+    private static RespFragment AsMemberCondition(When when) => when switch
+    {
+        When.Always => default,
+        When.Exists => RespLiterals.Mxx,
+        When.NotExists => RespLiterals.Mnx,
+        _ => throw new ArgumentOutOfRangeException(nameof(when)),
+    };
+
+    /// <summary><c>S[P]EXPIRE[AT] key deadline [NX|XX|GT|LT] MEMBERS n member...</c>, the command picked by <paramref name="expiry"/>.</summary>
+    private static RespRequestFrame ExpireCommand(RespContext context, RedisKey key, ReadOnlySpan<RedisValue> members, Expiration expiry, ExpireWhen when)
+        => context.Render($"{SelectExpireCommand(expiry)}{key}{expiry.Value}{RespSurface.AsFragment(when)}{RespLiterals.Members}{members.Length}{members}");
+
+    /// <summary><c>command key MEMBERS n member...</c>.</summary>
+    private static RespRequestFrame MembersCommand(RespContext context, RedisCommand command, RedisKey key, ReadOnlySpan<RedisValue> members)
+        => context.Render($"{command}{key}{RespLiterals.Members}{members.Length}{members}");
+
+    private static RedisCommand SelectExpireCommand(Expiration expiry)
+    {
+        if (expiry.IsKeepTtl || expiry.IsPersist || !(expiry.IsAbsolute || expiry.IsRelative))
+        {
+            throw new ArgumentException(
+                "A deadline is required; KEEPTTL and PERSIST are not expirations, and PERSIST is a separate command.",
+                nameof(expiry));
+        }
+
+        return expiry.IsAbsolute
+            ? (expiry.IsMilliseconds ? RedisCommand.SPEXPIREAT : RedisCommand.SEXPIREAT)
+            : (expiry.IsMilliseconds ? RedisCommand.SPEXPIRE : RedisCommand.SEXPIRE);
+    }
 }

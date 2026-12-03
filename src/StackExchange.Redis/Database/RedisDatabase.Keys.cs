@@ -336,5 +336,29 @@ namespace StackExchange.Redis
         /// <inheritdoc/>
         public Task<RedisValue> DebugObjectAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
             => _inner.Keys.DebugObjectAsync(key, flags).AsTask(AsyncState, flags);
+
+        /// <inheritdoc/>
+        public bool KeyBless(RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.Keys.BlessAsync(key, bless, flags));
+
+        /// <inheritdoc/>
+        public Task<bool> KeyBlessAsync(RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None)
+            => _inner.Keys.BlessAsync(key, bless, flags).AsTask(AsyncState, flags);
+
+        /// <inheritdoc/>
+        public bool KeyUnbless(RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.Keys.UnblessAsync(key, bless, flags));
+
+        /// <inheritdoc/>
+        public Task<bool> KeyUnblessAsync(RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None)
+            => _inner.Keys.UnblessAsync(key, bless, flags).AsTask(AsyncState, flags);
+
+        /// <inheritdoc/>
+        public BlessFlags KeyBlessFlags(RedisKey key, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.Keys.BlessFlagsAsync(key, flags));
+
+        /// <inheritdoc/>
+        public Task<BlessFlags> KeyBlessFlagsAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
+            => _inner.Keys.BlessFlagsAsync(key, flags).AsTask(AsyncState, flags);
     }
 }

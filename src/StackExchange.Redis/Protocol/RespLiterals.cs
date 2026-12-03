@@ -834,5 +834,33 @@ namespace StackExchange.Redis
         /// <summary>The <c>STOP</c> subcommand of <c>HOTKEYS</c>.</summary>
         [Resp]
         internal static partial RespFragment Stop { get; }
+
+        /// <summary>The <c>MEMBERS</c> trailer of the set-member expiry commands and <c>ZMOVEMEMBER</c>; a count and the members follow it.</summary>
+        [Resp]
+        internal static partial RespFragment Members { get; }
+
+        /// <summary><c>SADDEX</c>: only update members that already exist.</summary>
+        [Resp]
+        internal static partial RespFragment Mxx { get; }
+
+        /// <summary><c>SADDEX</c>: only add members that do not exist yet.</summary>
+        [Resp]
+        internal static partial RespFragment Mnx { get; }
+
+        /// <summary><c>BITRANGEINTARRAY</c>: enumerate the clear bits rather than the set ones.</summary>
+        [Resp]
+        internal static partial RespFragment Zeros { get; }
+
+        /// <summary>The <c>CLEAR</c> subcommand of <c>BLESS</c>.</summary>
+        [Resp]
+        internal static partial RespFragment Clear { get; }
+
+        /// <summary>The <c>SCAN</c> subcommand of <c>BLESS</c>.</summary>
+        [Resp("SCAN")]
+        internal static partial RespFragment BlessScan { get; }
+
+        /// <summary>The <c>NO-EVICT</c> flag of <c>BLESS</c>.</summary>
+        [Resp("NO-EVICT")]
+        internal static partial RespFragment NoEvict { get; }
     }
 }

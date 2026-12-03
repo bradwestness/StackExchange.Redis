@@ -173,5 +173,61 @@ namespace StackExchange.Redis
         /// </summary>
         private static RedisKey[] Pair(in RedisKey first, in RedisKey second)
             => second.IsNull ? [first] : [first, second];
+
+        /// <inheritdoc/>
+        public bool SetAdd(RedisKey key, RedisValue value, Expiration expiry, When when = When.Always, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.Sets.AddWithExpiryAsync(key, value, expiry, when, flags));
+
+        /// <inheritdoc/>
+        public Task<bool> SetAddAsync(RedisKey key, RedisValue value, Expiration expiry, When when = When.Always, CommandFlags flags = CommandFlags.None)
+            => _inner.Sets.AddWithExpiryAsync(key, value, expiry, when, flags).AsTask(AsyncState, flags);
+
+        /// <inheritdoc/>
+        public bool SetAdd(RedisKey key, RedisValue[] values, Expiration expiry, When when = When.Always, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.Sets.AddWithExpiryAsync(key, Required(values, nameof(values)), expiry, when, flags));
+
+        /// <inheritdoc/>
+        public Task<bool> SetAddAsync(RedisKey key, RedisValue[] values, Expiration expiry, When when = When.Always, CommandFlags flags = CommandFlags.None)
+            => _inner.Sets.AddWithExpiryAsync(key, Required(values, nameof(values)), expiry, when, flags).AsTask(AsyncState, flags);
+
+        /// <inheritdoc/>
+        public ExpireResult[] SetMemberExpire(RedisKey key, RedisValue[] members, TimeSpan expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.Sets.ExpireArray(key, Required(members, nameof(members)), expiry, when, flags));
+
+        /// <inheritdoc/>
+        public Task<ExpireResult[]> SetMemberExpireAsync(RedisKey key, RedisValue[] members, TimeSpan expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None)
+            => _inner.Sets.ExpireArray(key, Required(members, nameof(members)), expiry, when, flags).AsTask(AsyncState, flags);
+
+        /// <inheritdoc/>
+        public ExpireResult[] SetMemberExpire(RedisKey key, RedisValue[] members, DateTime expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.Sets.ExpireArray(key, Required(members, nameof(members)), expiry, when, flags));
+
+        /// <inheritdoc/>
+        public Task<ExpireResult[]> SetMemberExpireAsync(RedisKey key, RedisValue[] members, DateTime expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None)
+            => _inner.Sets.ExpireArray(key, Required(members, nameof(members)), expiry, when, flags).AsTask(AsyncState, flags);
+
+        /// <inheritdoc/>
+        public long[] SetMemberGetExpireDateTime(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.Sets.GetExpireDateTimeArray(key, Required(members, nameof(members)), flags));
+
+        /// <inheritdoc/>
+        public Task<long[]> SetMemberGetExpireDateTimeAsync(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None)
+            => _inner.Sets.GetExpireDateTimeArray(key, Required(members, nameof(members)), flags).AsTask(AsyncState, flags);
+
+        /// <inheritdoc/>
+        public long[] SetMemberGetTimeToLive(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.Sets.GetTimeToLiveArray(key, Required(members, nameof(members)), flags));
+
+        /// <inheritdoc/>
+        public Task<long[]> SetMemberGetTimeToLiveAsync(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None)
+            => _inner.Sets.GetTimeToLiveArray(key, Required(members, nameof(members)), flags).AsTask(AsyncState, flags);
+
+        /// <inheritdoc/>
+        public PersistResult[] SetMemberPersist(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.Sets.PersistArray(key, Required(members, nameof(members)), flags));
+
+        /// <inheritdoc/>
+        public Task<PersistResult[]> SetMemberPersistAsync(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None)
+            => _inner.Sets.PersistArray(key, Required(members, nameof(members)), flags).AsTask(AsyncState, flags);
     }
 }

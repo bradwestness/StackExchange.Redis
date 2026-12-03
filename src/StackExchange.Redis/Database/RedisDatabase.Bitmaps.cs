@@ -113,5 +113,13 @@ namespace StackExchange.Redis
         /// </remarks>
         private static RedisKey[] Sources(Bitwise operation, in RedisKey first, in RedisKey second)
             => second.IsNull || operation == Bitwise.Not ? [first] : [first, second];
+
+        /// <inheritdoc/>
+        public long[] StringBitPositions(RedisKey key, bool bit, long start = 0, long end = -1, StringIndexType indexType = StringIndexType.Byte, long? limit = null, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.Bitmaps.PositionsArray(key, bit, start, end, indexType, limit, flags));
+
+        /// <inheritdoc/>
+        public Task<long[]> StringBitPositionsAsync(RedisKey key, bool bit, long start = 0, long end = -1, StringIndexType indexType = StringIndexType.Byte, long? limit = null, CommandFlags flags = CommandFlags.None)
+            => _inner.Bitmaps.PositionsArray(key, bit, start, end, indexType, limit, flags).AsTask(AsyncState, flags);
     }
 }

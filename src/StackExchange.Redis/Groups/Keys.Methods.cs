@@ -591,4 +591,96 @@ public static partial class Keys
         CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<RedisValue>(
             $"{RedisCommand.DEBUG}{RespLiterals.DebugObject}{key}", flags, cancellationToken: cancellationToken);
+
+    // ---- BLESS (Redis 8.12) ------------------------------------------------------------------------
+
+    /// <summary>BLESS SET: give a key protective flags, such as exemption from eviction.</summary>
+    /// <param name="keys">The key command group.</param>
+    /// <param name="key">The key to bless.</param>
+    /// <param name="bless">The flags to set; at least one known flag is required.</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <remarks>
+    /// Always sent to the primary, whatever <paramref name="flags"/> prefers: the command is a write, but
+    /// shares its name with the <c>GET</c> and <c>SCAN</c> reads, so only the subcommand says so.
+    /// </remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    public static ValueTask<bool> BlessAsync(this RespKeys keys, RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    {
+        ValidateBless(bless, nameof(bless));
+        return keys.Context.SendAsync<bool>(
+            $"{RedisCommand.BLESS}{RespLiterals.Set}{key}{AsBlessTokens(bless)}",
+            CommandFlagsInternal.DemandPrimary(flags, RedisCommand.BLESS),
+            cancellationToken: cancellationToken);
+    }
+
+    /// <summary>BLESS CLEAR: remove protective flags from a key.</summary>
+    /// <param name="keys">The key command group.</param>
+    /// <param name="key">The key to unbless.</param>
+    /// <param name="bless">The flags to clear; at least one known flag is required.</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <remarks><inheritdoc cref="BlessAsync" path="/remarks"/></remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    public static ValueTask<bool> UnblessAsync(this RespKeys keys, RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    {
+        ValidateBless(bless, nameof(bless));
+        return keys.Context.SendAsync<bool>(
+            $"{RedisCommand.BLESS}{RespLiterals.Clear}{key}{AsBlessTokens(bless)}",
+            CommandFlagsInternal.DemandPrimary(flags, RedisCommand.BLESS),
+            cancellationToken: cancellationToken);
+    }
+
+    /// <summary>BLESS GET: the protective flags a key has.</summary>
+    /// <param name="keys">The key command group.</param>
+    /// <param name="key">The key to ask about.</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <remarks>
+    /// <see cref="BlessFlags.None"/> for a key with none, and for a key that does not exist. Flag names
+    /// from a newer server that this library does not model are ignored rather than fatal.
+    /// </remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    public static ValueTask<BlessFlags> BlessFlagsAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+        => keys.Context.SendAsync<BlessFlags>(
+            $"{RedisCommand.BLESS}{RespLiterals.Get}{key}",
+            flags.WithRetryCategory(CommandFlags.CommandRetryReadOnly), // a read, though BLESS itself is categorised as a write
+            BlessFlagsHandler.Instance,
+            cancellationToken);
+
+    /// <summary>
+    /// None, or any bit this library does not know, is refused: <c>BLESS</c> needs at least one flag, and
+    /// silently dropping an unknown one would bless less than the caller asked for.
+    /// </summary>
+    internal static void ValidateBless(BlessFlags bless, string paramName)
+    {
+        if (bless == BlessFlags.None || (bless & ~BlessFlags.NoEvict) != 0)
+        {
+            throw new ArgumentOutOfRangeException(paramName, bless, "At least one known BLESS flag must be specified.");
+        }
+    }
+
+    /// <summary>The flag tokens of <c>BLESS</c>; <c>NO-EVICT</c> is the only one defined today.</summary>
+    internal static RespFragment AsBlessTokens(BlessFlags bless)
+        => RespLiterals.NoEvict.When((bless & BlessFlags.NoEvict) != 0);
+
+    /// <summary><c>BLESS GET</c>: an array of active flag names, empty (not nil) for an unblessed key.</summary>
+    internal sealed class BlessFlagsHandler : IRespHandler<BlessFlags>
+    {
+        internal static readonly IRespHandler<BlessFlags> Instance = new BlessFlagsHandler();
+
+        BlessFlags IRespHandler<BlessFlags>.Parse(ref RespReader reader)
+        {
+            if (reader.IsNull || !reader.IsAggregate) throw new RespException("Unexpected BLESS GET reply.");
+
+            var result = BlessFlags.None;
+            var iter = reader.AggregateChildren();
+            while (iter.MoveNext())
+            {
+                if (iter.Value.Is("NO-EVICT"u8)) result |= BlessFlags.NoEvict;
+            }
+
+            return result;
+        }
+    }
 }

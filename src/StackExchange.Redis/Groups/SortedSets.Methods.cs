@@ -1439,4 +1439,249 @@ public static partial class SortedSets
             }
         }
     }
+
+    // ---- atomic moves (Redis 8.12) -----------------------------------------------------------------
+    // BZMOVE is deliberately absent: a blocking command parks the shared connection (see docs/CommandCoverage.md)
+
+    /// <summary>ZMOVE ... MIN|MAX: move the lowest- or highest-scored members to another sorted set, keeping their scores.</summary>
+    /// <param name="sortedSets">The sorted-set command group.</param>
+    /// <param name="source">The sorted set to take from.</param>
+    /// <param name="destination">The sorted set to move into.</param>
+    /// <param name="order">Which end to take from: <see cref="Order.Ascending"/> is the lowest scores (<c>MIN</c>).</param>
+    /// <param name="count">How many to move (<c>COUNT</c>); one when omitted.</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <returns>The entries moved, in the order they were taken, or <see langword="null"/> if nothing was moved.</returns>
+    /// <remarks>
+    /// <paramref name="count"/> passes through untouched: <c>COUNT</c> is sent if and only if one is given,
+    /// including values the server rejects, so that the server's error is what the caller sees.
+    /// </remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    public static ValueTask<ReadOnlyLease<SortedSetEntry>?> MoveAsync(
+        this RespSortedSets sortedSets,
+        RedisKey source,
+        RedisKey destination,
+        Order order = Order.Ascending,
+        long? count = null,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        var frame = MoveCommand(sortedSets.Context, source, destination, order, count);
+        return sortedSets.Context.SendAsync(ref frame, flags, MoveHandler.Lease, cancellationToken);
+    }
+
+    /// <summary>Move, as an array, for the old <c>IDatabase</c> surface.</summary>
+    /// <remarks>
+    /// Internal sibling of <c>Move</c>, for the reason <c>PopArray</c> gives: <c>IDatabase</c> promises an
+    /// array the caller owns, so going via the lease would rent only to copy out of it.
+    /// </remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    internal static ValueTask<SortedSetEntry[]?> MoveArray(
+        this RespSortedSets sortedSets,
+        RedisKey source,
+        RedisKey destination,
+        Order order = Order.Ascending,
+        long? count = null,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        var frame = MoveCommand(sortedSets.Context, source, destination, order, count);
+        return sortedSets.Context.SendAsync(ref frame, flags, MoveHandler.Array, cancellationToken);
+    }
+
+    /// <summary>ZMOVE ... BYSCORE: move the members in a score range to another sorted set, keeping their scores.</summary>
+    /// <param name="sortedSets">The sorted-set command group.</param>
+    /// <param name="source">The sorted set to take from.</param>
+    /// <param name="destination">The sorted set to move into.</param>
+    /// <param name="start">The lowest score to take.</param>
+    /// <param name="stop">The highest score to take.</param>
+    /// <param name="exclude">Which of the bounds are exclusive.</param>
+    /// <param name="count">The most to move (<c>COUNT</c>); the whole range when omitted.</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <returns><inheritdoc cref="MoveAsync" path="/returns"/></returns>
+    /// <remarks>
+    /// No <c>COUNT</c> means the whole range, which is a different command to <c>COUNT 1</c> - so, as for
+    /// <c>Move</c>, it is never defaulted.
+    /// </remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    public static ValueTask<ReadOnlyLease<SortedSetEntry>?> MoveByScoreAsync(
+        this RespSortedSets sortedSets,
+        RedisKey source,
+        RedisKey destination,
+        double start,
+        double stop,
+        Exclude exclude = Exclude.None,
+        long? count = null,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        var frame = MoveByScoreCommand(sortedSets.Context, source, destination, start, stop, exclude, count);
+        return sortedSets.Context.SendAsync(ref frame, flags, MoveHandler.Lease, cancellationToken);
+    }
+
+    /// <summary>MoveByScore, as an array, for the old <c>IDatabase</c> surface.</summary>
+    /// <remarks><inheritdoc cref="MoveArray" path="/remarks"/></remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    internal static ValueTask<SortedSetEntry[]?> MoveByScoreArray(
+        this RespSortedSets sortedSets,
+        RedisKey source,
+        RedisKey destination,
+        double start,
+        double stop,
+        Exclude exclude = Exclude.None,
+        long? count = null,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        var frame = MoveByScoreCommand(sortedSets.Context, source, destination, start, stop, exclude, count);
+        return sortedSets.Context.SendAsync(ref frame, flags, MoveHandler.Array, cancellationToken);
+    }
+
+    /// <summary>ZMOVEMEMBER: move named members to another sorted set, keeping their scores.</summary>
+    /// <param name="sortedSets">The sorted-set command group.</param>
+    /// <param name="source">The sorted set to take from.</param>
+    /// <param name="destination">The sorted set to move into.</param>
+    /// <param name="members">The members to move.</param>
+    /// <param name="when">Whether the members must already be in <paramref name="destination"/> (<c>XX</c>), or must not (<c>NX</c>).</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <returns><inheritdoc cref="MoveAsync" path="/returns"/></returns>
+    /// <remarks>
+    /// The members go out exactly as given - not de-duplicated or re-ordered - and after <c>MEMBERS n</c> the
+    /// server reads the next n arguments as data, so a member called <c>NX</c> or <c>MEMBERS</c> is safe.
+    /// An empty list is sent as <c>MEMBERS 0</c> and left for the server to reject.
+    /// </remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    public static ValueTask<ReadOnlyLease<SortedSetEntry>?> MoveMembersAsync(
+        this RespSortedSets sortedSets,
+        RedisKey source,
+        RedisKey destination,
+        ReadOnlySpan<RedisValue> members,
+        When when = When.Always,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        var frame = MoveMembersCommand(sortedSets.Context, source, destination, members, when);
+        return sortedSets.Context.SendAsync(ref frame, flags, MoveHandler.Lease, cancellationToken);
+    }
+
+    /// <summary>MoveMembers, as an array, for the old <c>IDatabase</c> surface.</summary>
+    /// <remarks><inheritdoc cref="MoveArray" path="/remarks"/></remarks>
+    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
+    internal static ValueTask<SortedSetEntry[]?> MoveMembersArray(
+        this RespSortedSets sortedSets,
+        RedisKey source,
+        RedisKey destination,
+        ReadOnlySpan<RedisValue> members,
+        When when = When.Always,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        var frame = MoveMembersCommand(sortedSets.Context, source, destination, members, when);
+        return sortedSets.Context.SendAsync(ref frame, flags, MoveHandler.Array, cancellationToken);
+    }
+
+    /// <summary><c>ZMOVE source destination MIN|MAX [COUNT n]</c>.</summary>
+    private static RespRequestFrame MoveCommand(RespContext context, RedisKey source, RedisKey destination, Order order, long? count)
+    {
+        var end = order switch
+        {
+            Order.Ascending => RespLiterals.Min,
+            Order.Descending => RespLiterals.Max,
+            _ => throw new ArgumentOutOfRangeException(nameof(order)),
+        };
+
+        return context.Render($"{RedisCommand.ZMOVE}{source}{destination}{end}{RespLiterals.Count.When(count)}{count}");
+    }
+
+    /// <summary><c>ZMOVE source destination BYSCORE min max [COUNT n]</c>.</summary>
+    private static RespRequestFrame MoveByScoreCommand(RespContext context, RedisKey source, RedisKey destination, double start, double stop, Exclude exclude, long? count)
+    {
+        var from = GetRange(start, exclude, isStart: true);
+        var to = GetRange(stop, exclude, isStart: false);
+        return context.Render($"{RedisCommand.ZMOVE}{source}{destination}{RespLiterals.ByScore}{from}{to}{RespLiterals.Count.When(count)}{count}");
+    }
+
+    /// <summary><c>ZMOVEMEMBER source destination [NX|XX] MEMBERS n member...</c>.</summary>
+    private static RespRequestFrame MoveMembersCommand(RespContext context, RedisKey source, RedisKey destination, ReadOnlySpan<RedisValue> members, When when)
+    {
+        var condition = when switch
+        {
+            When.Always => default,
+            When.NotExists => RespLiterals.Nx,
+            When.Exists => RespLiterals.Xx,
+            _ => throw new ArgumentOutOfRangeException(nameof(when)),
+        };
+
+        return context.Render($"{RedisCommand.ZMOVEMEMBER}{source}{destination}{condition}{RespLiterals.Members}{members.Length}{members}");
+    }
+
+    /// <summary>
+    /// The ZMOVE/ZMOVEMEMBER reply: nil when nothing moved, otherwise an array of <c>[member, score]</c> pairs.
+    /// </summary>
+    /// <remarks>
+    /// <b>Strict, not shape-guessing</b>, unlike the ZRANGE/ZPOP readers: the pairs are nested in RESP2 as
+    /// well as RESP3, so a flat run is a malformed reply here rather than the RESP2 spelling of the same
+    /// thing - and a single moved member, <c>[[a, 1]]</c>, must not be mistaken for one. Nil stays null
+    /// rather than collapsing to empty, because "nothing moved" is the answer, not an absence of one.
+    /// </remarks>
+    internal sealed class MoveHandler : IRespHandler<ReadOnlyLease<SortedSetEntry>?>, IRespHandler<SortedSetEntry[]?>
+    {
+        private static readonly MoveHandler Instance = new();
+
+        internal static IRespHandler<ReadOnlyLease<SortedSetEntry>?> Lease => Instance;
+
+        internal static IRespHandler<SortedSetEntry[]?> Array => Instance;
+
+        ReadOnlyLease<SortedSetEntry>? IRespHandler<ReadOnlyLease<SortedSetEntry>?>.Parse(ref RespReader reader)
+        {
+            if (reader.IsNull) return null;
+            if (!reader.IsAggregate) throw Unexpected();
+
+            var lease = ReadOnlyLease<SortedSetEntry>.Rent(reader.AggregateLength(), null, out var target);
+            try
+            {
+                ReadPairs(ref reader, target);
+                return lease;
+            }
+            catch
+            {
+                lease.Dispose();
+                throw;
+            }
+        }
+
+        SortedSetEntry[]? IRespHandler<SortedSetEntry[]?>.Parse(ref RespReader reader)
+        {
+            if (reader.IsNull) return null;
+            if (!reader.IsAggregate) throw Unexpected();
+
+            var length = reader.AggregateLength();
+            var result = length == 0 ? [] : new SortedSetEntry[length];
+            ReadPairs(ref reader, result);
+            return result;
+        }
+
+        private static void ReadPairs(ref RespReader reader, Span<SortedSetEntry> target)
+        {
+            var iter = reader.AggregateChildren();
+            for (var i = 0; i < target.Length; i++)
+            {
+                iter.DemandNext();
+                if (!(iter.Value.IsAggregate && iter.Value.AggregateLengthIs(2))) throw Unexpected(); // not a pair
+
+                var pair = iter.Value.AggregateChildren();
+                pair.DemandNext();
+                var member = pair.Value;
+                pair.DemandNext();
+                var score = pair.Value;
+                if (!(member.IsScalar && score.IsScalar)) throw Unexpected();
+
+                target[i] = new SortedSetEntry(member.ReadRedisValue(), score.TryReadDouble(out var value) ? value : double.NaN);
+            }
+        }
+
+        private static RespException Unexpected() => new("Unexpected ZMOVE reply.");
+    }
 }

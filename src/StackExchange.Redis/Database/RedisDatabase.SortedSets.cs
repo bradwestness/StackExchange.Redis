@@ -371,5 +371,29 @@ namespace StackExchange.Redis
             when.ThrowInvalidOperation(nameof(SortedSetIncrement));
             return default; // not reached
         }
+
+        /// <inheritdoc/>
+        public SortedSetEntry[]? SortedSetMove(RedisKey sourceKey, RedisKey destinationKey, Order order = Order.Ascending, long? count = null, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.SortedSets.MoveArray(sourceKey, destinationKey, order, count, flags));
+
+        /// <inheritdoc/>
+        public Task<SortedSetEntry[]?> SortedSetMoveAsync(RedisKey sourceKey, RedisKey destinationKey, Order order = Order.Ascending, long? count = null, CommandFlags flags = CommandFlags.None)
+            => _inner.SortedSets.MoveArray(sourceKey, destinationKey, order, count, flags).AsTask(AsyncState, flags);
+
+        /// <inheritdoc/>
+        public SortedSetEntry[]? SortedSetMoveByScore(RedisKey sourceKey, RedisKey destinationKey, double start, double stop, Exclude exclude = Exclude.None, long? count = null, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.SortedSets.MoveByScoreArray(sourceKey, destinationKey, start, stop, exclude, count, flags));
+
+        /// <inheritdoc/>
+        public Task<SortedSetEntry[]?> SortedSetMoveByScoreAsync(RedisKey sourceKey, RedisKey destinationKey, double start, double stop, Exclude exclude = Exclude.None, long? count = null, CommandFlags flags = CommandFlags.None)
+            => _inner.SortedSets.MoveByScoreArray(sourceKey, destinationKey, start, stop, exclude, count, flags).AsTask(AsyncState, flags);
+
+        /// <inheritdoc/>
+        public SortedSetEntry[]? SortedSetMoveMembers(RedisKey sourceKey, RedisKey destinationKey, RedisValue[] members, When when = When.Always, CommandFlags flags = CommandFlags.None)
+            => Wait(Blocking.SortedSets.MoveMembersArray(sourceKey, destinationKey, Required(members, nameof(members)), when, flags));
+
+        /// <inheritdoc/>
+        public Task<SortedSetEntry[]?> SortedSetMoveMembersAsync(RedisKey sourceKey, RedisKey destinationKey, RedisValue[] members, When when = When.Always, CommandFlags flags = CommandFlags.None)
+            => _inner.SortedSets.MoveMembersArray(sourceKey, destinationKey, Required(members, nameof(members)), when, flags).AsTask(AsyncState, flags);
     }
 }
