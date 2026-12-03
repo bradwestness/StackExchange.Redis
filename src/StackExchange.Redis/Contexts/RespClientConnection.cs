@@ -436,6 +436,15 @@ namespace StackExchange.Redis
                 exec.Profile?.SetResponseReceived();
             }
 
+            // A sentinel-managed write can reveal a demotion before the role check does. Only mark the local
+            // role here; the sentinel owner's heartbeat resolves the primary, and no reconfigure starts on the
+            // read loop. Standalone and cluster keep their existing error behaviour.
+            if (frame.Length > 1 && (RespPrefix)frame[0] == RespPrefix.SimpleError && frame.Slice(1).StartsWith("READONLY"u8)
+                && Server is { IsReplica: false } demoted && demoted.Multiplexer.IsSentinelManaged)
+            {
+                demoted.MarkAsReplicaWithoutReconfigure();
+            }
+
             // one byte of work for every reply that is not an error, which is nearly all of them
             if (!RespRedirect.TryParse(frame, out var redirect)) return false;
             if (message is not RespPayloadOperation operation) return false;
