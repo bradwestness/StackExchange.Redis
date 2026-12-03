@@ -203,6 +203,7 @@ namespace StackExchange.Redis
             operation.Attach(request.Span, request.Flags, cancellationToken);
             operation.Diagnostics.Status = RespCommandStatus.WaitingInBacklog;
             operation.Slot = request.Slot;
+            operation.Command = request.Command; // RoutingFlags asks whether any queued command is primary-only
             operation.Database = Database;
 
             // its first reply will be the +QUEUED receipt; the real result arrives from EXEC
@@ -323,7 +324,7 @@ namespace StackExchange.Redis
             var empty = queue is null || queue.Count == 0;
             if (empty && conditions is null) return true; // an empty transaction trivially succeeds
 
-            var target = _inner.ResolveForSlot(SlotOf(queue), RedisCommand.MULTI, CommandFlags.None);
+            var target = _inner.ResolveForSlot(SlotOf(queue), RedisCommand.MULTI, RoutingFlags(flags, queue));
 
             // waits for a connection rather than declining when one is merely not up yet; a transaction
             // that arrived before the first connect is early, not unservable
@@ -553,6 +554,38 @@ namespace StackExchange.Redis
         /// transaction as cross-slot. Wrong error, not wrong data.
         /// </para>
         /// </remarks>
+        /// <summary>The primary/replica preference the transaction is routed with.</summary>
+        /// <remarks>
+        /// <para>
+        /// <b>The caller's preference, as for any command.</b> This routed with no flags at all, so every
+        /// transaction went to the primary: harmless for writes, but a read-only transaction sent with
+        /// <c>PreferReplica</c> never reached a replica, unlike the v3 core.
+        /// </para>
+        /// <para>
+        /// <b>Primary-only work takes the whole transaction to the primary.</b> It runs on one server, so if
+        /// any queued command is primary-only the transaction must go where that command can run - the rule
+        /// <c>EndpointForAny</c> applies to a single command, and that the v3 core applied to a transaction
+        /// (main #3381: the <c>LockExtend</c>/<c>LockRelease</c> fallback, sent with <c>PreferReplica</c>,
+        /// went to a replica that rejected the queued <c>EXPIRE</c>/<c>DEL</c>). <c>DemandReplica</c> is left
+        /// alone, so that it still fails the same way.
+        /// </para>
+        /// </remarks>
+        private static CommandFlags RoutingFlags(CommandFlags flags, List<QueuedOperation>? queue)
+        {
+            var preference = CommandFlagsInternal.GetPrimaryReplicaFlags(flags);
+            if (preference == CommandFlags.DemandReplica || queue is null) return preference;
+
+            foreach (var (operation, _) in queue)
+            {
+                if (operation.Command.IsPrimaryOnly())
+                {
+                    return CommandFlags.DemandMaster;
+                }
+            }
+
+            return preference;
+        }
+
         private static int SlotOf(List<QueuedOperation>? queue)
         {
             var slot = ServerSelectionStrategy.NoSlot;
@@ -716,11 +749,28 @@ namespace StackExchange.Redis
     /// alternative is pinning a potentially large array.
     /// </para>
     /// </remarks>
-    internal sealed class RespExecOperation : RespMessageBase<bool>
+    internal sealed class RespExecOperation : RespMessageBase<bool>, IProfiledOperation
     {
         private List<QueuedOperation>? _queued;
         private Action? _onAborted;
         private CommandFlags _flags;
+
+        /// <summary>The caller's flags for the transaction, which its profiling record reports.</summary>
+        internal CommandFlags Flags => _flags;
+
+        /// <summary>The transaction's profiling record, when anyone is profiling.</summary>
+        /// <remarks>Held where <see cref="RespPayloadOperation.Profile"/> holds a single command's.</remarks>
+        internal Profiling.ProfiledCommand? Profile
+        {
+            get => Diagnostics.HostState as Profiling.ProfiledCommand;
+            set => Diagnostics.HostState = value;
+        }
+
+        /// <inheritdoc/>
+        protected override void OnSent() => Profile?.SetRequestSent();
+
+        /// <inheritdoc/>
+        protected override void OnFinished(Exception? fault) => Profile?.SetCompleted();
 
         internal void Attach(
             ReadOnlySpan<byte> request,
@@ -743,6 +793,7 @@ namespace StackExchange.Redis
             _queued = null;
             _onAborted = null;
             _flags = CommandFlags.None;
+            Profile = null;
         }
 
         /// <inheritdoc/>

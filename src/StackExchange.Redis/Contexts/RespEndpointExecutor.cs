@@ -38,7 +38,7 @@ namespace StackExchange.Redis
     {
         private readonly Func<CancellationToken, Task<RespConnection>> _connect;
         private readonly Func<RedisFeatures?>? _features;
-        private readonly Func<RespPayloadOperation, RedisCommand, CommandFlags, int, EndPoint?, object?>? _startProfile;
+        private readonly Func<IProfiledOperation, RedisCommand, CommandFlags, int, EndPoint?, object?>? _startProfile;
         private readonly EndPoint? _endpoint;
         private readonly bool _queueWhileDisconnected;
 
@@ -226,7 +226,7 @@ namespace StackExchange.Redis
             EndPoint? endpoint = null,
             bool queueWhileDisconnected = true,
             Func<RedisFeatures?>? features = null,
-            Func<RespPayloadOperation, RedisCommand, CommandFlags, int, EndPoint?, object?>? startProfile = null,
+            Func<IProfiledOperation, RedisCommand, CommandFlags, int, EndPoint?, object?>? startProfile = null,
             SelectPreamble? select = null,
             int connectTimeoutMilliseconds = 0,
             Func<IReconnectRetryPolicy?>? retryPolicy = null,
@@ -1254,11 +1254,13 @@ namespace StackExchange.Redis
 
         /// <summary>Write a run, preceded by a <c>SELECT</c> if this connection is on another database.</summary>
         /// <remarks>
-        /// Only a batch asks for profiling (<paramref name="profile"/>): its commands are ordinary commands
-        /// that happen to travel together, and a batch used to skip profiling altogether because it bypasses
-        /// <c>Dispatch</c>, where single sends start their records (#2175). A transaction's run stays
-        /// unprofiled here, as it always was - its operations answer <c>QUEUED</c> and then answer again
-        /// inside <c>EXEC</c>, which is not the shape a <c>ProfiledCommand</c> describes.
+        /// Only a batch asks for its commands to be profiled (<paramref name="profile"/>): they are ordinary
+        /// commands that happen to travel together, and a batch used to skip profiling altogether because it
+        /// bypasses <c>Dispatch</c>, where single sends start their records (#2175). A transaction's queued
+        /// commands stay unprofiled - they answer <c>QUEUED</c> and then answer again inside <c>EXEC</c>, which
+        /// is not the shape a <c>ProfiledCommand</c> describes - but the transaction itself is profiled, as
+        /// ONE record named <c>EXEC</c>, which is what the v3 core reported for it (its transaction was a
+        /// single message whose command was <c>EXEC</c>).
         /// </remarks>
         internal bool SendRun(RespConnection connection, RespRunEntry[] run, int count, int database, bool profile = false)
         {
@@ -1285,6 +1287,12 @@ namespace StackExchange.Redis
                             CommandFlagsInternal.RequiresDatabase(operation.Command) ? operation.Database : -1,
                             _endpoint);
                     }
+                }
+                else if (run[i].Message is RespExecOperation exec && _startProfile is { } startExec)
+                {
+                    // the transaction's own record (see the remarks): named EXEC, with the caller's flags
+                    // and the run's database, as the v3 core's transaction message reported it
+                    startExec(exec, RedisCommand.EXEC, exec.Flags, database, _endpoint);
                 }
             }
 

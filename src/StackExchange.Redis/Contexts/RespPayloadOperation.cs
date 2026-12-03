@@ -9,6 +9,17 @@ using StackExchange.Redis.Protocol;
 
 namespace StackExchange.Redis
 {
+    /// <summary>An operation that can carry a profiling record: a single command, or a transaction's <c>EXEC</c>.</summary>
+    /// <remarks>
+    /// The record lives in <c>Diagnostics.HostState</c>; this is only the common view of where that is, because
+    /// the operations share no non-generic base that exposes it.
+    /// </remarks>
+    internal interface IProfiledOperation
+    {
+        /// <summary>The operation's diagnostics, whose <c>HostState</c> holds the profiling record.</summary>
+        ref RespOperationDiagnostics Diagnostics { get; }
+    }
+
     /// <summary>An operation whose result is the reply frame itself.</summary>
     /// <remarks>
     /// <para>
@@ -23,7 +34,7 @@ namespace StackExchange.Redis
     /// of the receive buffer instead is a real win and a separate piece of work.
     /// </para>
     /// </remarks>
-        internal class RespPayloadOperation : RespMessageBase<RespPayload>, IFaultSubject
+    internal class RespPayloadOperation : RespMessageBase<RespPayload>, IFaultSubject, IProfiledOperation
     {
         /// <summary>
         /// Recycled operations, so a steady-state send allocates no operation at all.

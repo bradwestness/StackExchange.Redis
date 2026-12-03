@@ -431,6 +431,10 @@ namespace StackExchange.Redis
                     return true;
                 }
             }
+            else if (message is RespExecOperation exec)
+            {
+                exec.Profile?.SetResponseReceived();
+            }
 
             // one byte of work for every reply that is not an error, which is nearly all of them
             if (!RespRedirect.TryParse(frame, out var redirect)) return false;
