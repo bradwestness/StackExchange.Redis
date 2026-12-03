@@ -847,12 +847,36 @@ namespace StackExchange.Redis
         public RedisResult Execute(string command, params object[] args) => Execute(command, args, CommandFlags.None);
 
         public RedisResult Execute(string command, ICollection<object> args, CommandFlags flags = CommandFlags.None)
-            => Wait(RespAdHoc.ExecuteAsync(AdHocContext(DatabaseForAdHoc(command)), command, args, flags));
+        {
+            MirrorAuthToSubscriptionConnection(command, args, flags);
+            return Wait(RespAdHoc.ExecuteAsync(AdHocContext(DatabaseForAdHoc(command)), command, args, flags));
+        }
 
         public Task<RedisResult> ExecuteAsync(string command, params object[] args) => ExecuteAsync(command, args, CommandFlags.None);
 
         public Task<RedisResult> ExecuteAsync(string command, ICollection<object> args, CommandFlags flags = CommandFlags.None)
-            => RespAdHoc.ExecuteAsync(AdHocContext(DatabaseForAdHoc(command)), command, args, flags).AsTask(asyncState, flags);
+        {
+            MirrorAuthToSubscriptionConnection(command, args, flags);
+            return RespAdHoc.ExecuteAsync(AdHocContext(DatabaseForAdHoc(command)), command, args, flags).AsTask(asyncState, flags);
+        }
+
+        /// <summary>
+        /// An ad-hoc <c>AUTH</c> against this server (how existing credential-rotation callers such as the
+        /// Microsoft.Azure.StackExchangeRedis extension refresh an Entra ID token) only reaches the interactive
+        /// connection, silently leaving a dedicated subscription connection on the old credentials. Shadow the
+        /// same command onto that connection where one exists and can accept it - RESP3, or RESP2 not yet in
+        /// subscriber mode - so rotation isn't limited to callers that know about
+        /// <see cref="ConnectionMultiplexer.ReauthenticateAsync"/>. Best-effort by design: the caller's result
+        /// reflects only their own command, and a RESP2 connection with active subscriptions is left for the
+        /// server to retire, exactly as <see cref="ConnectionMultiplexer.ReauthenticateAsync"/> defaults to.
+        /// </summary>
+        private void MirrorAuthToSubscriptionConnection(string command, ICollection<object>? args, CommandFlags flags)
+        {
+            if (string.Equals(command, "AUTH", StringComparison.OrdinalIgnoreCase))
+            {
+                multiplexer.ConnectionsIfCreated?.MirrorAuthToSubscription(server.EndPoint, command, args, flags);
+            }
+        }
 
         /// <summary>
         /// The database an ad-hoc command should run against when the caller named a server but no database.
@@ -880,11 +904,17 @@ namespace StackExchange.Redis
                     : -1;
 
         public RedisResult Execute(int? database, string command, ICollection<object> args, CommandFlags flags = CommandFlags.None)
-            => Wait(RespAdHoc.ExecuteAsync(AdHocContext(multiplexer.ApplyDefaultDatabase(database ?? -1)), command, args, flags));
+        {
+            MirrorAuthToSubscriptionConnection(command, args, flags);
+            return Wait(RespAdHoc.ExecuteAsync(AdHocContext(multiplexer.ApplyDefaultDatabase(database ?? -1)), command, args, flags));
+        }
 
         public Task<RedisResult> ExecuteAsync(int? database, string command, ICollection<object> args, CommandFlags flags = CommandFlags.None)
-            => RespAdHoc.ExecuteAsync(AdHocContext(multiplexer.ApplyDefaultDatabase(database ?? -1)), command, args, flags)
+        {
+            MirrorAuthToSubscriptionConnection(command, args, flags);
+            return RespAdHoc.ExecuteAsync(AdHocContext(multiplexer.ApplyDefaultDatabase(database ?? -1)), command, args, flags)
                 .AsTask(asyncState, flags);
+        }
 
         /// <summary>This server's context, moved to a database when the command needs one.</summary>
         /// <param name="database">The database, or -1 for none.</param>

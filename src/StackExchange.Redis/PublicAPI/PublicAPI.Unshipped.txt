@@ -872,3 +872,9 @@ static StackExchange.Redis.VectorSets.SetAttributesJsonAsync(this StackExchange.
 static StackExchange.Redis.VectorSets.SimilaritySearchAsync(this StackExchange.Redis.RespVectorSets sets, StackExchange.Redis.RedisKey key, StackExchange.Redis.VectorSetSimilaritySearchRequest! query, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<StackExchange.Redis.ReadOnlyLease<StackExchange.Redis.VectorSetSimilaritySearchResult>?>
 StackExchange.Redis.ConnectionMultiplexer.HashSlot(StackExchange.Redis.RedisChannel channel) -> int
 StackExchange.Redis.IConnectionMultiplexer.HashSlot(StackExchange.Redis.RedisChannel channel) -> int
+StackExchange.Redis.ConnectionMultiplexer.ReauthenticateAsync(StackExchange.Redis.ReauthenticateOptions options = StackExchange.Redis.ReauthenticateOptions.None, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None) -> System.Threading.Tasks.Task<int>!
+static StackExchange.Redis.ExtensionMethods.ReauthenticateAsync(this StackExchange.Redis.IConnectionMultiplexer! multiplexer, StackExchange.Redis.ReauthenticateOptions options = StackExchange.Redis.ReauthenticateOptions.None, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None) -> System.Threading.Tasks.Task<int>!
+StackExchange.Redis.ConnectionFailureType.Reauthentication = 13 -> StackExchange.Redis.ConnectionFailureType
+StackExchange.Redis.ReauthenticateOptions
+StackExchange.Redis.ReauthenticateOptions.None = 0 -> StackExchange.Redis.ReauthenticateOptions
+StackExchange.Redis.ReauthenticateOptions.AllowReconnect = 1 -> StackExchange.Redis.ReauthenticateOptions

@@ -921,4 +921,16 @@ internal static partial class LoggerExtensions
         EventId = 130,
         Message = "Lag-aware health check could not ask {RestEndpoint}: {Reason}")]
     internal static partial void LogWarningLagAwareInconclusive(this ILogger logger, string restEndpoint, string reason);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        EventId = 141,
+        Message = "{Server}: AUTH issued via IServer.Execute could not be applied to the subscription connection; it will authenticate with the configured credentials when it next reconnects")]
+    internal static partial void LogWarningMirroredAuthFailed(this ILogger logger, Exception exception, ServerEndPointLogValue server);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        EventId = 142,
+        Message = "ReauthenticateAsync could not re-authenticate {Target}; continuing with the others")]
+    internal static partial void LogWarningReauthenticateFailed(this ILogger logger, Exception exception, string target);
 }

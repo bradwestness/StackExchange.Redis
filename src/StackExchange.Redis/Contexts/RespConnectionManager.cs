@@ -2197,17 +2197,192 @@ namespace StackExchange.Redis
             // than a fault. `MaintenanceNotificationTests.MovingRecyclesTheConnectionBeforeTheServerCloses`
             // asserts exactly that, in those words.
             void Report(EndPoint reported, ConnectionType connectionType)
-                => _multiplexer.OnConnectionFailed(
-                    reported,
-                    connectionType,
-                    ConnectionFailureType.MaintenanceHandoff,
-                    new RedisConnectionException(
-                        ConnectionFailureType.MaintenanceHandoff,
-                        CommandFlags.None,
-                        "The connection was replaced for a maintenance handoff.",
-                        innerException: null),
-                    reconfigure: false,
-                    physicalName: null);
+                => ReportRecycle(reported, connectionType, ConnectionFailureType.MaintenanceHandoff, "The connection was replaced for a maintenance handoff.");
+        }
+
+        /// <summary>Raise <c>ConnectionFailed</c> for a connection this client replaced on purpose.</summary>
+        /// <param name="endpoint">The endpoint.</param>
+        /// <param name="connectionType">Which of its connections.</param>
+        /// <param name="failureType">Why: a maintenance handoff, or reauthentication.</param>
+        /// <param name="message">The exception's message.</param>
+        private void ReportRecycle(EndPoint endpoint, ConnectionType connectionType, ConnectionFailureType failureType, string message)
+            => _multiplexer.OnConnectionFailed(
+                endpoint,
+                connectionType,
+                failureType,
+                new RedisConnectionException(failureType, CommandFlags.None, message, innerException: null),
+                reconfigure: false,
+                physicalName: null);
+
+        /// <summary>Refresh the credentials on every live connection this core holds.</summary>
+        /// <param name="user">The user, or null/whitespace for password-only AUTH.</param>
+        /// <param name="password">The password; "" for a 'nopass' login, as the handshake sends it.</param>
+        /// <param name="options">Whether a connection that cannot take AUTH in place may be recycled instead.</param>
+        /// <param name="flags">The caller's flags; fire-and-forget means the acknowledgements are not awaited.</param>
+        /// <returns>How many connections were refreshed: AUTH accepted (or issued, fire-and-forget), or a recycle started.</returns>
+        /// <remarks>
+        /// <para>
+        /// The port of main #3373, against this core's connections rather than the v3 bridges: the ordinary
+        /// connection of every endpoint, and the dedicated subscription connection where there is one. The two
+        /// legs deliberately do not gate on each other, so an established subscription connection still gets the
+        /// refresh while the ordinary one is mid-reconnect, and the other way round.
+        /// </para>
+        /// <para>
+        /// <b>A RESP2 connection in subscriber mode refuses AUTH</b>, so it is either left for the server to retire
+        /// or, with <see cref="ReauthenticateOptions.AllowReconnect"/>, recycled - the reconnect handshake
+        /// authenticates with the current credentials and the subscriptions are restored. v3 asked the bridge how
+        /// many subscriptions it carried; this core does not count them per socket, so subscriber mode is assumed
+        /// whenever the multiplexer holds any subscription. That errs towards a recycle (or a skip) where an AUTH
+        /// would have worked, never towards an AUTH the server refuses.
+        /// </para>
+        /// <para>
+        /// Best effort, as main's: a connection that fails or drops must not stop or hide the ones that worked.
+        /// Each failure is logged, and only when nothing at all succeeded does the caller get an exception.
+        /// </para>
+        /// </remarks>
+        internal async Task<int> ReauthenticateAsync(string? user, string password, ReauthenticateOptions options, CommandFlags flags)
+        {
+            var recycled = 0;
+            List<PendingAuth>? pending = null;
+
+            foreach (var pair in _endpoints)
+            {
+                if (pair.Value.IsConnectedNow)
+                {
+                    (pending ??= new()).Add(new(SendAuthAsync(pair.Value, user, password, flags), pair.Key, ConnectionType.Interactive));
+                }
+            }
+
+            foreach (var pair in _subscriptions)
+            {
+                var subscription = pair.Value;
+                if (!subscription.IsConnectedNow) continue;
+
+                if (CanAuthenticateSubscriptionInPlace(pair.Key))
+                {
+                    (pending ??= new()).Add(new(SendAuthAsync(subscription, user, password, flags), pair.Key, ConnectionType.Subscription));
+                }
+                else if ((options & ReauthenticateOptions.AllowReconnect) != 0
+                    && subscription.DropConnection(reconnectImmediately: true, wasRequested: true))
+                {
+                    // the same deliberate drop a maintenance handoff makes, reported as Reauthentication so that it
+                    // is not mistaken for maintenance; the backlog is left alone by the drop, for the replacement
+                    ReportRecycle(pair.Key, ConnectionType.Subscription, ConnectionFailureType.Reauthentication, "The connection was replaced to apply new credentials.");
+                    recycled++;
+                }
+            }
+
+            if (pending is null) return recycled;
+
+            var succeeded = recycled;
+            Exception? firstFailure = null;
+            foreach (var auth in pending)
+            {
+                try
+                {
+                    await auth.Task.ConfigureAwait(false);
+                    succeeded++;
+                }
+                catch (Exception ex)
+                {
+                    firstFailure ??= ex;
+                    _multiplexer.Logger?.LogWarningReauthenticateFailed(ex, $"{Format.ToString(auth.Endpoint)}/{auth.Type}");
+                }
+            }
+
+            if (succeeded == 0 && firstFailure is not null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(firstFailure).Throw();
+            }
+
+            return succeeded;
+        }
+
+        /// <summary>Shadow an ad-hoc <c>AUTH</c> sent through <c>IServer</c> onto the endpoint's dedicated subscription connection.</summary>
+        /// <param name="endpoint">The endpoint the caller sent it to.</param>
+        /// <param name="command">The command name, as the caller spelled it.</param>
+        /// <param name="args">The caller's arguments.</param>
+        /// <param name="flags">The caller's flags.</param>
+        /// <remarks>
+        /// Existing credential-rotation callers (the Microsoft.Azure.StackExchangeRedis extension refreshing an
+        /// Entra ID token, for one) send AUTH through <c>IServer.Execute</c>, which reaches only the ordinary
+        /// connection. Best effort, as in main #3373: the caller's result reflects only their own command, failures
+        /// here are logged, and a connection that cannot take AUTH in place is left alone.
+        /// </remarks>
+        internal void MirrorAuthToSubscription(EndPoint endpoint, string command, ICollection<object>? args, CommandFlags flags)
+        {
+            if (endpoint is null
+                || !_subscriptions.TryGetValue(endpoint, out var subscription)
+                || !subscription.IsConnectedNow
+                || !CanAuthenticateSubscriptionInPlace(endpoint))
+            {
+                return;
+            }
+
+            // copied: the shadow may be rendered after Execute returns, when the caller is free to reuse the collection
+            object[] snapshot;
+            if (args is null || args.Count == 0)
+            {
+                snapshot = [];
+            }
+            else
+            {
+                snapshot = new object[args.Count];
+                args.CopyTo(snapshot, 0);
+            }
+
+            _ = MirrorAsync();
+
+            async Task MirrorAsync()
+            {
+                try
+                {
+                    var context = new RespContext(_multiplexer.CommandMap, database: -1).WithExecutor(subscription);
+                    await RespAdHoc.ExecuteAsync(context, command, snapshot, flags | CommandFlagsInternal.InternalCallFlag).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // the caller only sees the ordinary connection's reply, so make a failure here visible somewhere
+                    if (ModelledServer(endpoint) is { } server) _multiplexer.Logger?.LogWarningMirroredAuthFailed(ex, new(server));
+                }
+            }
+        }
+
+        /// <summary>Whether an endpoint's dedicated subscription connection accepts AUTH without being replaced.</summary>
+        /// <param name="endpoint">The endpoint.</param>
+        /// <remarks>RESP3 always does; RESP2 only before it enters subscriber mode - see <see cref="ReauthenticateAsync"/>.</remarks>
+        private bool CanAuthenticateSubscriptionInPlace(EndPoint endpoint)
+            => (_protocols.TryGetValue(endpoint, out var negotiated) && negotiated >= RedisProtocol.Resp3)
+                || (_multiplexer.GetSubscriptionsCount() == 0 && _multiplexer.GetRetiringSubscriptionsCount() == 0);
+
+        private Task SendAuthAsync(RespEndpointExecutor executor, string? user, string password, CommandFlags flags)
+        {
+            return SendAsync();
+
+            // async, so that anything the send throws synchronously is observed as that connection's failure
+            async Task SendAsync()
+            {
+                var context = new RespDatabaseContext(new RespContext(_multiplexer.CommandMap, database: -1).WithExecutor(executor));
+                flags |= CommandFlagsInternal.InternalCallFlag;
+                if (string.IsNullOrWhiteSpace(user))
+                {
+                    await context.SendAsync($"{RedisCommand.AUTH}{password}", flags: flags, handler: RespHandlers.Success).ConfigureAwait(false);
+                }
+                else
+                {
+                    await context.SendAsync($"{RedisCommand.AUTH}{user}{password}", flags: flags, handler: RespHandlers.Success).ConfigureAwait(false);
+                }
+            }
+        }
+
+        // a named type rather than a tuple: the library must not reference System.ValueTuple (see SanityCheckTests)
+        private readonly struct PendingAuth(Task task, EndPoint endpoint, ConnectionType type)
+        {
+            public Task Task { get; } = task;
+
+            public EndPoint Endpoint { get; } = endpoint;
+
+            public ConnectionType Type { get; } = type;
         }
 
         /// <summary>The address this core's connection to an endpoint actually reached.</summary>

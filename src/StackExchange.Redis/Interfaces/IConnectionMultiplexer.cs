@@ -23,6 +23,9 @@ internal interface IInternalConnectionMultiplexer : IConnectionMultiplexer
 
     ConfigurationOptions RawConfig { get; }
 
+    /// <inheritdoc cref="ConnectionMultiplexer.ReauthenticateAsync(ReauthenticateOptions, CommandFlags)"/>
+    Task<int> ReauthenticateAsync(ReauthenticateOptions options, CommandFlags flags);
+
     long? GetConnectionId(EndPoint endPoint, ConnectionType type);
 
     /// <summary>
