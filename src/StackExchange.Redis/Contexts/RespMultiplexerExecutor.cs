@@ -42,7 +42,7 @@ namespace StackExchange.Redis
         private readonly RespTopology _topology;
         private readonly Func<int, RedisCommand, CommandFlags, RespExecutorBase?> _forSlot;
         private readonly Func<RedisCommand, CommandFlags, RespExecutorBase?> _any;
-        private readonly Func<RedisChannel, RespExecutorBase?>? _forChannel;
+        private readonly Func<RedisChannel, CommandFlags, RespExecutorBase?>? _forChannel;
         private readonly Func<EndPoint, RespExecutorBase?>? _forEndpoint;
         private readonly Func<EndPoint, RespExecutorBase?>? _forSubscriptionEndpoint;
         private readonly Action<int, EndPoint>? _onSlotMoved;
@@ -87,7 +87,7 @@ namespace StackExchange.Redis
             Func<EndPoint, RespExecutorBase?>? forEndpoint = null,
             Action<int, EndPoint>? onSlotMoved = null,
             Action? onTopologySuspect = null,
-            Func<RedisChannel, RespExecutorBase?>? forChannel = null,
+            Func<RedisChannel, CommandFlags, RespExecutorBase?>? forChannel = null,
             Func<EndPoint, RespExecutorBase?>? forSubscriptionEndpoint = null)
         {
             _forChannel = forChannel;
@@ -255,8 +255,8 @@ namespace StackExchange.Redis
         /// It matters because <c>PUBLISH</c> reports how many clients THAT NODE delivered to: publishing
         /// anywhere else still delivers, across the cluster bus, but answers 0.
         /// </remarks>
-        internal override RespExecutorBase? ResolveForChannel(in RedisChannel channel)
-            => _forChannel?.Invoke(channel);
+        internal override RespExecutorBase? ResolveForChannel(in RedisChannel channel, CommandFlags flags)
+            => _forChannel?.Invoke(channel, flags);
 
         /// <inheritdoc/>
         /// <remarks>

@@ -238,7 +238,7 @@ namespace StackExchange.Redis
             endpoint => Executor(database, endpoint),
             OnSlotMoved,
             OnTopologySuspect,
-            channel => SubscribedExecutor(database, channel),
+            (channel, flags) => SubscribedExecutor(database, channel, flags),
             // and the socket a redirected SUBSCRIBE belongs on, which is not the ordinary one. Without
             // this the fallback sends it to the target's ordinary executor, so a sharded subscribe that
             // follows a -MOVED puts the connection carrying ordinary commands into subscriber mode - and
@@ -529,11 +529,12 @@ namespace StackExchange.Redis
         /// <remarks>
         /// Borrowed from the multiplexer's subscription registry rather than kept here, for the same reason
         /// the slot map is: the subscriptions are the multiplexer's, and a second record of them would be a
-        /// second thing to get wrong. Null - no subscription, or no server for it - means "no preference",
-        /// and the publish routes on the channel's slot like anything else.
+        /// second thing to get wrong. Null - no subscription, no server for it, or one that does not suit the
+        /// publish's primary/replica demand (see <c>GetPublishServer</c>) - means "no preference", and the
+        /// publish routes on the channel's slot like anything else.
         /// </remarks>
-        private RespExecutorBase? SubscribedExecutor(int database, RedisChannel channel)
-            => _multiplexer.GetSubscribedServer(channel) is { } server
+        private RespExecutorBase? SubscribedExecutor(int database, RedisChannel channel, CommandFlags flags)
+            => _multiplexer.GetPublishServer(channel, flags) is { } server
                 ? Executor(database, server.EndPoint)
                 : null;
 

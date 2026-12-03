@@ -41,7 +41,7 @@ public static partial class PubSub
         // and asked with the UNPREFIXED channel, because that is the key the subscription registry holds -
         // the prefix belongs to the wire, and the writer adds it
         var context = pubsub.Context;
-        if (context.Executor?.ResolveForChannel(channel) is { } routed)
+        if (context.Executor?.ResolveForChannel(channel, flags) is { } routed)
         {
             context = context.WithExecutor(routed);
         }

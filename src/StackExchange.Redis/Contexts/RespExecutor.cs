@@ -191,6 +191,7 @@ namespace StackExchange.Redis
 
         /// <summary>Where a publish for this channel would rather go, or <see langword="null"/> for no preference.</summary>
         /// <param name="channel">The channel being published to, <b>before</b> any channel prefix.</param>
+        /// <param name="flags">The publish's flags: a subscribed server that does not suit its primary/replica demand is not used.</param>
         /// <remarks>
         /// <para>
         /// <b>Not the same question as <see cref="ResolveFor(in RedisKey, RedisCommand, CommandFlags)"/></b>,
@@ -210,7 +211,7 @@ namespace StackExchange.Redis
         /// and the slot is authoritative.
         /// </para>
         /// </remarks>
-        internal virtual RespExecutorBase? ResolveForChannel(in RedisChannel channel) => null;
+        internal virtual RespExecutorBase? ResolveForChannel(in RedisChannel channel, CommandFlags flags) => null;
 
         /// <summary>
         /// A source for "the token that cancels when the next failover happens", or <see langword="null"/>
