@@ -63,7 +63,7 @@ public class SubscriptionSharingUnitTests(ITestOutputHelper log)
     [InlineData(false, true, "Never")] // explicit beats the provider
     public void Mode(bool? configured, bool providerShares, string expectedName)
     {
-        var expected = Enum.Parse<SubscriptionSharing>(expectedName); // (the enum is internal, so not a test parameter)
+        var expected = (SubscriptionSharing)Enum.Parse(typeof(SubscriptionSharing), expectedName); // (the enum is internal, so not a test parameter)
         var options = ConfigurationOptions.Parse("localhost");
         if (providerShares) options.Defaults = new SharingProvider();
         if (configured is { } value) options.SharedSubscriptionConnection = value;
