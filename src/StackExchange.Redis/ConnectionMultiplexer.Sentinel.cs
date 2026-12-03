@@ -27,6 +27,11 @@ public partial class ConnectionMultiplexer
     // for the service (see GetSentinelMasterConnectionAsync); set before it is published, cleared by the switch that
     // moves it onto the nodes sentinel names
     private volatile bool _sentinelSeeded;
+    // replica reconcile (see ReconcileReplicasAsync): state of the managed connection, driven by its sentinel's heartbeat
+    private int _replicaReconcileActive;
+    private int _nextReplicaReconcileTicks; // 0: due at the next heartbeat
+    private int _replicaReconcileRequested; // a sentinel event asked for a run: it may add replicas, but counts no misses
+    private readonly Dictionary<EndPoint, int> _replicaMisses = new(); // only touched while _replicaReconcileActive is held
     internal bool IsSentinelManaged { get; private set; }
 
     /// <summary>
@@ -92,6 +97,22 @@ public partial class ConnectionMultiplexer
         ConnectionFailed += (sender, e) =>
             // Reconfigure to get subscriptions back online
             ReconfigureAsync(first: false, reconfigureAll: true, log, e.EndPoint, "Lost sentinel connection", false).RedisFireAndForget();
+
+        // A replica joined (+slave), or sentinel forgot the replicas it held (+reset-master): look at the replica list
+        // at the next heartbeat rather than at the next periodic reconcile.
+        foreach (var channel in new[] { "+slave", "+reset-master" })
+        {
+            if (sub.SubscribedEndpoint(RedisChannel.Literal(channel)) == null)
+            {
+                sub.Subscribe(
+                    RedisChannel.Literal(channel),
+                    (_, message) =>
+                    {
+                        if (TryParseSentinelEventService((string?)message) is string serviceName) RequestReplicaReconcile(serviceName);
+                    },
+                    CommandFlags.FireAndForget);
+            }
+        }
 
         // Subscribe to new sentinels being added
         if (sub.SubscribedEndpoint(RedisChannel.Literal("+sentinel")) == null)
@@ -1112,6 +1133,204 @@ public partial class ConnectionMultiplexer
                 if (IsDisposed) _sentinelAddressUpdatesPending.Clear();
             }
             if (pending is not null) UpdateSentinelAddressListAsync(pending).RedisFireAndForget();
+        }
+    }
+
+    // how many consecutive periodic sentinel replies must leave out (or hold down) a disconnected node before it is retired
+    internal const int ReplicaMissesBeforeRetire = 3;
+
+    /// <summary>
+    /// The service a sentinel event is about: <c>&lt;type&gt; &lt;name&gt; &lt;ip&gt; &lt;port&gt; @ &lt;master-name&gt; ...</c> for a
+    /// replica or a sentinel, or <c>master &lt;name&gt; &lt;ip&gt; &lt;port&gt;</c> for the primary itself.
+    /// </summary>
+    internal static string? TryParseSentinelEventService(string? message)
+    {
+        if (message is null) return null;
+        string[] parts = message.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        int separator = Array.IndexOf(parts, "@");
+        if (separator >= 0) return separator + 1 < parts.Length ? parts[separator + 1] : null;
+        return parts.Length > 1 && parts[0] == "master" ? parts[1] : null;
+    }
+
+    private void RequestReplicaReconcile(string serviceName)
+    {
+        lock (sentinelConnectionChildren)
+        {
+            if (sentinelConnectionChildren.TryGetValue(serviceName, out var child) && !child.IsDisposed)
+            {
+                Volatile.Write(ref child._replicaReconcileRequested, 1);
+                Volatile.Write(ref child._nextReplicaReconcileTicks, 0); // the next heartbeat, which also coalesces a burst
+            }
+        }
+    }
+
+    // a replica sentinel cannot use: held down, or a link sentinel itself has lost
+    internal static bool IsSentinelReplicaDown(string? flags) => flags is not null
+        && flags.Split(',').Any(static f => f is "s_down" or "o_down" or "disconnected");
+
+    /// <summary>
+    /// Starts a replica reconcile for every managed connection that is due one: every
+    /// <see cref="ConfigurationOptions.ConfigCheckSeconds"/> of that connection, or at the next heartbeat after a
+    /// sentinel event about its service.
+    /// </summary>
+    private void CheckManagedReplicasDue(int now)
+    {
+        List<ConnectionMultiplexer>? due = null;
+        lock (sentinelConnectionChildren)
+        {
+            foreach (var child in sentinelConnectionChildren.Values)
+            {
+                int next = Volatile.Read(ref child._nextReplicaReconcileTicks);
+                if (child.IsDisposed || (next != 0 && unchecked(now - next) < 0)) continue;
+                (due ??= new List<ConnectionMultiplexer>()).Add(child);
+            }
+        }
+        if (due is null) return;
+
+        foreach (var child in due)
+        {
+            if (Interlocked.CompareExchange(ref child._replicaReconcileActive, 1, 0) != 0) continue;
+            int next = unchecked(now + (Math.Max(1, child.RawConfig.ConfigCheckSeconds) * 1000));
+            Volatile.Write(ref child._nextReplicaReconcileTicks, next == 0 ? 1 : next);
+            bool countMisses = Interlocked.Exchange(ref child._replicaReconcileRequested, 0) == 0;
+            RunAsync(child, countMisses).RedisFireAndForget();
+        }
+
+        async Task RunAsync(ConnectionMultiplexer child, bool countMisses)
+        {
+            try
+            {
+                await ReconcileReplicasAsync(child, countMisses).ForAwait();
+            }
+            catch (Exception ex)
+            {
+                // sentinel unreachable, or either connection disposed meanwhile: the next run looks again
+                Trace("Replica reconcile failed: " + ex.Message, "Sentinel");
+            }
+            finally
+            {
+                Volatile.Write(ref child._replicaReconcileActive, 0);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Brings a managed connection's replicas in line with what sentinel lists, without touching its primary.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <see cref="SwitchPrimaryAsync"/> rebuilds the endpoint set only around a primary the connection has never seen,
+    /// so without this a replica that leaves stays held (its bridge reconnecting for the life of the connection), and
+    /// one that joins is never used.
+    /// </para>
+    /// <para>
+    /// Adding is easy to undo, so it needs one reply: a replica sentinel lists and does not hold down. One that is down
+    /// now (a rolling restart) is added by a later run, once sentinel sees it healthy. Retiring is not, so it needs more:
+    /// a node that is not the sentinel-reported primary, is disconnected, and is left out or held down by
+    /// <see cref="ReplicaMissesBeforeRetire"/> consecutive periodic replies. Sentinel keeps listing a failed replica, held
+    /// down, until <c>SENTINEL RESET</c>, so held down counts as left out. A connected node is never retired, whatever one
+    /// sentinel's view says; nor is anything on an empty reply, or on a run a sentinel event started. A node retired
+    /// too eagerly comes back the next time sentinel lists it healthy.
+    /// </para>
+    /// <para>
+    /// Stands aside while a primary switch, a reconnect or any reconfigure is under way, and holds the reconfigure gate
+    /// while it changes the endpoint set, as <see cref="SwitchPrimaryAsync"/> does.
+    /// </para>
+    /// </remarks>
+    internal async Task ReconcileReplicasAsync(ConnectionMultiplexer connection, bool countMisses = true)
+    {
+        if (!IsReconcilable(connection, claimed: false, out var serviceName, out var primary)) return;
+
+        var rows = await QuerySentinelsAsync(async server =>
+            (KeyValuePair<string, string>[][]?)await server.SentinelReplicasAsync(serviceName).ForAwait()).ForAwait();
+        if (rows is null) return; // no sentinel answered: nothing learned
+
+        var healthy = new HashSet<EndPoint>();
+        foreach (var row in rows)
+        {
+            var fields = new Dictionary<string, string>();
+            foreach (var pair in row) fields[pair.Key] = pair.Value;
+            fields.TryGetValue("flags", out var flags);
+            if (ParseSentinelAddress(fields) is EndPoint address && !IsSentinelReplicaDown(flags)) healthy.Add(address);
+        }
+
+        var add = healthy.Where(e => !connection.EndPoints.Contains(e) && connection.TryResolveServerEndPoint(e) is null).ToList();
+        var retire = new List<ServerEndPoint>();
+        var held = new HashSet<EndPoint>();
+        var misses = connection._replicaMisses;
+        foreach (var server in connection.GetServerSnapshot())
+        {
+            if (server.ServerType == ServerType.Sentinel || server.IsDisposed) continue;
+            var endpoint = server.EndPoint;
+            held.Add(endpoint);
+            if (endpoint.Equals(primary) || healthy.Contains(endpoint) || server.IsConnected)
+            {
+                misses.Remove(endpoint);
+                continue;
+            }
+            if (!countMisses || rows.Length == 0) continue;
+            int count = misses.TryGetValue(endpoint, out var previous) ? previous + 1 : 1;
+            misses[endpoint] = count;
+            if (count >= ReplicaMissesBeforeRetire) retire.Add(server);
+        }
+        foreach (var endpoint in misses.Keys.Where(e => !held.Contains(e)).ToList()) misses.Remove(endpoint);
+
+        if (add.Count == 0 && retire.Count == 0) return;
+
+        string cause = $"Replica reconcile {serviceName}";
+        if (!connection.TryClaimReconfigure(cause)) return; // the misses are kept: a later run retries
+        bool handedOver = false;
+        try
+        {
+            // a switch may have run between the reply and the claim: act only on the view the reply was judged against
+            if (!IsReconcilable(connection, claimed: true, out _, out var current) || !current.Equals(primary)) return;
+
+            var logger = Logger;
+            foreach (var server in retire)
+            {
+                if (server.IsConnected) continue; // came back meanwhile
+                connection.EndPoints.Remove(server.EndPoint);
+                misses.Remove(server.EndPoint);
+                await connection.RetireServerAsync(server, "not listed by sentinel as a healthy replica", TimeSpan.FromSeconds(1), logger).ForAwait();
+            }
+
+            bool added = false;
+            foreach (var endpoint in add)
+            {
+                if (connection.EndPoints.TryAdd(endpoint))
+                {
+                    added = true;
+                    logger?.LogInformationAddingSentinelReplica(new(endpoint), serviceName);
+                }
+            }
+            if (added)
+            {
+                handedOver = true; // from here the claim is ReconfigureAsync's to release, however it exits
+                await connection.ReconfigureAsync(
+                    first: false,
+                    reconfigureAll: false,
+                    log: logger,
+                    blame: null,
+                    cause: cause,
+                    publishReconfigure: false,
+                    publishReconfigureFlags: CommandFlags.PreferMaster,
+                    claimed: true).ForAwait();
+            }
+        }
+        finally
+        {
+            if (!handedOver) connection.ReleaseReconfigureClaim();
+        }
+
+        // a managed connection on sentinel's nodes, with no other recovery running (bar the claim, once it is ours)
+        bool IsReconcilable(ConnectionMultiplexer c, bool claimed, out string serviceName, out EndPoint primary)
+        {
+            serviceName = c.RawConfig.ServiceName!;
+            primary = c.currentSentinelPrimaryEndPoint!;
+            return !IsDisposed && !c.IsDisposed && serviceName is not null && primary is not null && !c._sentinelSeeded
+                && Volatile.Read(ref c._sentinelSwitchActive) == 0
+                && Volatile.Read(ref c.sentinelPrimaryReconnectTimer) is null
+                && (claimed || Volatile.Read(ref c.activeConfigCause) is null);
         }
     }
 }

@@ -1443,7 +1443,11 @@ namespace StackExchange.Redis
                 ClientCache?.SweepIfDue();
 
                 CheckTopologyRefreshDue(now);
-                if (_isSentinel) CheckManagedPrimariesDemoted();
+                if (_isSentinel)
+                {
+                    CheckManagedPrimariesDemoted();
+                    CheckManagedReplicasDue(now);
+                }
                 ProcessRetiringSubscriptions();
                 RetryFailedSubscriptions();
 
@@ -1871,6 +1875,20 @@ namespace StackExchange.Redis
                 // see the method's own notes, including its known cost
                 server.Multiplexer.Connections.DialSubscriptionSocketIfRequired(server.EndPoint);
             }
+        }
+
+        private int _lastReadOnlyRoleCheckTicks;
+
+        /// <summary>
+        /// Rate limit for <see cref="ServerEndPoint.OnReadOnlyReply"/>: at most one role re-read a second, however
+        /// many writes are refused meanwhile.
+        /// </summary>
+        internal bool TryClaimReadOnlyRoleCheck()
+        {
+            var now = Environment.TickCount;
+            var last = Volatile.Read(ref _lastReadOnlyRoleCheckTicks);
+            if (last != 0 && unchecked(now - last) < 1000) return false;
+            return Interlocked.CompareExchange(ref _lastReadOnlyRoleCheckTicks, now == 0 ? 1 : now, last) == last;
         }
 
         /// <summary>

@@ -436,13 +436,22 @@ namespace StackExchange.Redis
                 exec.Profile?.SetResponseReceived();
             }
 
-            // A sentinel-managed write can reveal a demotion before the role check does. Only mark the local
-            // role here; the sentinel owner's heartbeat resolves the primary, and no reconfigure starts on the
-            // read loop. Standalone and cluster keep their existing error behaviour.
+            // A node we still treat as a primary answering READONLY: the role view is stale, and every write until
+            // the periodic role check (ConfigCheckSeconds) would be refused.
             if (frame.Length > 1 && (RespPrefix)frame[0] == RespPrefix.SimpleError && frame.Slice(1).StartsWith("READONLY"u8)
-                && Server is { IsReplica: false } demoted && demoted.Multiplexer.IsSentinelManaged)
+                && Server is { IsReplica: false } demoted)
             {
-                demoted.MarkAsReplicaWithoutReconfigure();
+                if (demoted.Multiplexer.IsSentinelManaged)
+                {
+                    // Only mark the local role here; the sentinel owner's heartbeat resolves the primary, and no
+                    // reconfigure starts on the read loop.
+                    demoted.MarkAsReplicaWithoutReconfigure();
+                }
+                else
+                {
+                    // no sentinel to ask: re-read roles now
+                    demoted.OnReadOnlyReply();
+                }
             }
 
             // one byte of work for every reply that is not an error, which is nearly all of them

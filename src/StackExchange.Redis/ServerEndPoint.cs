@@ -821,6 +821,9 @@ namespace StackExchange.Redis
         /// most once per interval until something changes, which is what makes recovery eventual rather than
         /// lucky.
         /// </para>
+        /// <para>
+        /// Not under sentinel: there, the sentinel owner follows the topology (see the comment in the body).
+        /// </para>
         /// </remarks>
         internal void OnRepeatedConnectFailure(int consecutiveFailures)
         {
@@ -828,6 +831,13 @@ namespace StackExchange.Redis
 
             // nothing to learn about an endpoint we have already decided to let go of
             if ((unselectableReasons & UnselectableFlags.Retiring) != 0) return;
+
+            // Under sentinel, sentinel is what can say a node has gone, not a re-read of the endpoints we already hold;
+            // the sentinel owner's replica reconcile and primary recovery act on it. A re-read here would not merely be
+            // wasted: it dials this same dead node, so it holds the reconfigure gate for up to a connect timeout, and
+            // repeated every interval that starves the replica reconcile - which stands aside while the gate is held -
+            // so the dead replica is never retired.
+            if (Multiplexer.IsSentinelManaged) return;
 
             var interval = Math.Max(Multiplexer.RawConfig.ConfigCheckSeconds, 5) * 1000;
             var now = Environment.TickCount;
@@ -854,6 +864,44 @@ namespace StackExchange.Redis
         /// Result of the latest tie breaker (from the last reconfigure).
         /// </summary>
         internal string? TieBreakerResult { get; set; }
+
+        /// <summary>
+        /// Called when this node refuses a command with <c>READONLY</c>. If we are still treating it as a primary,
+        /// our view of the roles is stale: typically a switch with no dropped connection (<c>REPLICAOF</c>), which
+        /// otherwise goes unnoticed until the next periodic role check - and every write until then is
+        /// refused. Not used for a sentinel-managed connection, which marks the node as a replica and lets the sentinel
+        /// heartbeat resolve the primary instead.
+        /// </summary>
+        /// <remarks>
+        /// Re-reads the role of every connected node, not just this one: if it was demoted, another node was
+        /// presumably promoted, and we already think that one is a replica - a reconfigure does not re-read the role
+        /// of a node it is already connected to, so it would find no primary. A role change then triggers the usual
+        /// reconfigure. At most once a second per multiplexer, since every refused write reports here.
+        /// </remarks>
+        internal void OnReadOnlyReply()
+        {
+            // a known replica refusing a write is expected; and cluster replicas answer MOVED, not READONLY
+            if (isReplica || isDisposed || serverType == ServerType.Cluster) return;
+            if (!Multiplexer.TryClaimReadOnlyRoleCheck()) return;
+
+            Multiplexer.Logger?.LogInformationReadOnlyFromPrimary(new(this));
+
+            // off the read loop: this runs while processing a reply
+            ThreadPool.QueueUserWorkItem(
+                static state =>
+                {
+                    var muxer = (ConnectionMultiplexer)state!;
+                    foreach (var server in muxer.GetServerSnapshot())
+                    {
+                        if (server.ServerType != ServerType.Sentinel && server.IsConnected && !server.IsDisposed)
+                        {
+                            // ROLE, over the core's live connection to it
+                            muxer.ConnectionsIfCreated?.TryRefreshRole(server.EndPoint);
+                        }
+                    }
+                },
+                Multiplexer);
+        }
 
         internal volatile int ConfigCheckSeconds;
         [ThreadStatic]
