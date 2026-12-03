@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -128,6 +128,14 @@ internal sealed class RespRetryTransactionExecutor : RespExecutorBase, ITransact
 
         var proxy = new TaskCompletionSource<TResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         Record(new Recorded<TResult>(owned, ownsRequest: true, handler, proxy, _inner, cancellationToken));
+
+        // NOTED, so the database surface hands the caller this task itself rather than bridging it (see
+        // TaskBridge.AsTask). ExecuteAsync settles every proxy before it returns, which is the guarantee the v3
+        // core gave: a queued command's task is complete once EXEC has answered. A bridge is a second
+        // completion source, completed from a continuation on this one - and since this one runs its
+        // continuations asynchronously, that continuation is queued to the pool, so ExecuteAsync could return
+        // with the caller's task still incomplete. On net481 it reliably did.
+        RespPayloadOperation<TResult>.NoteDispatchedTask(proxy.Task);
         return new ValueTask<TResult>(proxy.Task);
     }
 

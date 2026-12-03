@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading.Tasks;
 using StackExchange.Redis.Availability;
 using Xunit;
@@ -156,8 +156,47 @@ public class QueuedResultTests(ITestOutputHelper output, SharedConnectionFixture
         Assert.NotSame(first, pending);
         Assert.False(pending.IsCompleted);
 
+        // completed SOON after EXEC answers, not necessarily before ExecuteAsync returns: the task is settled off
+        // the reader, through the thread pool, so a bounded wait - never a bare IsCompleted - is the honest check
         Assert.True(await tran.ExecuteAsync());
-        Assert.True(pending.IsCompleted);
+        // (WhenAny rather than Wait: the GET faults with WRONGTYPE - the HSET above made the key a hash - and only
+        // its completing is the point here)
+        Assert.Same(pending, await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)));
+    }
+
+    /// <summary>
+    /// A queued command's task completes promptly once <c>ExecuteAsync</c> has returned, with or without an async state.
+    /// </summary>
+    /// <remarks>
+    /// <b>Promptly, not already.</b> The v3 core set every queued task's status before EXEC's own result, so
+    /// <c>IsCompleted</c> was reliable the moment <c>ExecuteAsync</c> returned. This core never completes a task on
+    /// the reader - its completion goes through the thread pool, so a caller's continuation never runs there - and
+    /// so the queued tasks and the caller's resumption race. Awaiting is unaffected; peeking at
+    /// <c>IsCompleted</c> is not, which is why this waits, with a bound so a lost completion still fails fast.
+    /// </remarks>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task QueuedTaskCompletesPromptlyAfterExecute(bool withRetry, bool withAsyncState)
+    {
+        await using var conn = Create();
+
+        RedisKey key = Me();
+        var state = new object();
+        IDatabaseAsync db = withAsyncState ? conn.GetDatabase(asyncState: state) : conn.GetDatabase();
+        if (withRetry) db = db.WithRetry();
+        var tran = db.CreateTransaction();
+
+        var get = tran.StringGetAsync(key);
+        var set = tran.HashSetAsync(Me() + ":h", [new HashEntry("f", "v")]);
+        Assert.False(get.IsCompleted);
+
+        Assert.True(await tran.ExecuteAsync());
+        Assert.True(Task.WaitAll([get, set], TimeSpan.FromSeconds(5)));
+        Assert.True(get.Result.IsNull);
+        if (withAsyncState) Assert.Same(state, get.AsyncState);
     }
 
     /// <summary>...and the command itself is still queued, replayed and sent.</summary>
