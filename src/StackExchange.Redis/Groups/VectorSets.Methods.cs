@@ -66,7 +66,7 @@ public static partial class VectorSets
         VectorSetSimilaritySearchRequest query,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
-        => SimilaritySearchCore(sets, key, query, flags, SimilarityHandler.Lease(query));
+        => SimilaritySearchCore(sets, key, query, flags, SimilarityHandler.Lease(query), cancellationToken);
 
     /// <summary>VCARD: how many members the set holds.</summary>
     /// <param name="sets">The vector-set command group.</param>
@@ -392,7 +392,7 @@ public static partial class VectorSets
         VectorSetSimilaritySearchRequest query,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
-        => SimilaritySearchCore(sets, key, query, flags, SimilarityHandler.Writable(query));
+        => SimilaritySearchCore(sets, key, query, flags, SimilarityHandler.Writable(query), cancellationToken);
 
     /// <inheritdoc cref="VectorSets.RangeAsync(RespVectorSets, RedisKey, RedisValue, RedisValue, long, Exclude, CommandFlags, CancellationToken)"/>
     /// <param name="sets">The vector-set command group.</param>
@@ -439,7 +439,8 @@ public static partial class VectorSets
         in RedisKey key,
         VectorSetSimilaritySearchRequest query,
         CommandFlags flags,
-        IRespHandler<TResult> handler)
+        IRespHandler<TResult> handler,
+        CancellationToken cancellationToken)
     {
         if (query is null) throw new ArgumentNullException(nameof(query));
 
@@ -456,7 +457,7 @@ public static partial class VectorSets
         }
 
         var frame = cmd.Complete();
-        return context.SendAsync(ref frame, flags, handler, default);
+        return context.SendAsync(ref frame, flags, handler, cancellationToken);
     }
 
     /// <summary>

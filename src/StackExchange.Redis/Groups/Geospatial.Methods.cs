@@ -169,7 +169,7 @@ public static partial class Geospatial
         CancellationToken cancellationToken = default)
     {
         center.Validate(nameof(center));
-        return SearchCore(geo, default, key, center.MemberOrNull, center.Longitude, center.Latitude, shape, count, demandClosest, false, order, options, flags, GeoResultHandler.Lease(options));
+        return SearchCore(geo, default, key, center.MemberOrNull, center.Longitude, center.Latitude, shape, count, demandClosest, false, order, options, flags, GeoResultHandler.Lease(options), cancellationToken);
     }
 
     /// <summary>GEOSEARCHSTORE: the same search, written to a key; the reply is how many were stored.</summary>
@@ -198,7 +198,7 @@ public static partial class Geospatial
         CancellationToken cancellationToken = default)
     {
         center.Validate(nameof(center));
-        return SearchCore(geo, destination, sourceKey, center.MemberOrNull, center.Longitude, center.Latitude, shape, count, demandClosest, storeDistances, order, GeoRadiusOptions.None, flags, RespHandlers.Int64);
+        return SearchCore(geo, destination, sourceKey, center.MemberOrNull, center.Longitude, center.Latitude, shape, count, demandClosest, storeDistances, order, GeoRadiusOptions.None, flags, RespHandlers.Int64, cancellationToken);
     }
 
     /// <summary>
@@ -260,7 +260,7 @@ public static partial class Geospatial
         Order? order,
         GeoRadiusOptions options,
         CommandFlags flags)
-        => SearchCore(geo, default, key, member, longitude, latitude, shape, count, demandClosest, false, order, options, flags, GeoResultHandler.Array(options));
+        => SearchCore(geo, default, key, member, longitude, latitude, shape, count, demandClosest, false, order, options, flags, GeoResultHandler.Array(options), CancellationToken.None);
 
     /// <summary>
     /// <c>GEOSEARCH</c> where the server has it, <c>GEORADIUS</c>/<c>GEORADIUSBYMEMBER</c> where it
@@ -327,7 +327,8 @@ public static partial class Geospatial
                 order,
                 options,
                 flags,
-                GeoResultHandler.Array(options));
+                GeoResultHandler.Array(options),
+                CancellationToken.None);
         }
 
         var command = byMember ? RedisCommand.GEORADIUSBYMEMBER : RedisCommand.GEORADIUS;
@@ -389,7 +390,8 @@ public static partial class Geospatial
         Order? order,
         GeoRadiusOptions options,
         CommandFlags flags,
-        IRespHandler<TResult> handler)
+        IRespHandler<TResult> handler,
+        CancellationToken cancellationToken)
     {
         if (shape is null) throw new ArgumentNullException(nameof(shape));
         if (!demandClosest && count < 0)
@@ -443,7 +445,7 @@ public static partial class Geospatial
         }
 
         var frame = cmd.Complete();
-        return context.SendAsync(ref frame, flags, handler, default);
+        return context.SendAsync(ref frame, flags, handler, cancellationToken);
     }
 
     private static int OptionCount(GeoRadiusOptions options)

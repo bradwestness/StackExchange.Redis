@@ -251,7 +251,7 @@ public static partial class Bitmaps
         ReadOnlySpan<BitFieldOperation> operations,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
-        => FieldCore<ReadOnlyLease<long?>>(bitmaps, key, operations, ReadOnlyLease<long?>.Empty, flags);
+        => FieldCore<ReadOnlyLease<long?>>(bitmaps, key, operations, ReadOnlyLease<long?>.Empty, flags, cancellationToken);
 
     /// <inheritdoc cref="Bitmaps.FieldAsync(RespBitmaps, RedisKey, ReadOnlySpan{BitFieldOperation}, CommandFlags, CancellationToken)"/>
     /// <param name="bitmaps">The bitmap command group.</param>
@@ -269,7 +269,7 @@ public static partial class Bitmaps
         ReadOnlySpan<BitFieldOperation> operations,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
-        => FieldCore<Lease<long?>>(bitmaps, key, operations, Lease<long?>.Empty, flags);
+        => FieldCore<Lease<long?>>(bitmaps, key, operations, Lease<long?>.Empty, flags, cancellationToken);
 
     /// <summary>
     /// The command both BITFIELD shapes send; they differ only in which lease the reply becomes.
@@ -279,7 +279,8 @@ public static partial class Bitmaps
         RedisKey key,
         ReadOnlySpan<BitFieldOperation> operations,
         TResult empty,
-        CommandFlags flags)
+        CommandFlags flags,
+        CancellationToken cancellationToken)
     {
         if (operations.IsEmpty) return new ValueTask<TResult>(empty);
 
@@ -304,7 +305,7 @@ public static partial class Bitmaps
         }
 
         var frame = cmd.Complete();
-        return bitmaps.Context.SendAsync(ref frame, flags, RespHandlers.Inbuilt<TResult>.Require(), default);
+        return bitmaps.Context.SendAsync(ref frame, flags, RespHandlers.Inbuilt<TResult>.Require(), cancellationToken);
     }
 
     /// <summary>BITFIELD with a single sub-operation, whose reply is one value rather than a run.</summary>

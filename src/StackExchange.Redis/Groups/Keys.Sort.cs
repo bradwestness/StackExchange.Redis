@@ -59,7 +59,7 @@ public static partial class Keys
         ReadOnlySpan<RedisValue> get = default,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
-        => SortCore<ReadOnlyLease<RespValue>>(keys, default, key, skip, take, order, sortType, by, get, flags);
+        => SortCore<ReadOnlyLease<RespValue>>(keys, default, key, skip, take, order, sortType, by, get, flags, cancellationToken);
 
     /// <summary>SORT ... STORE: the same sort, written to a key as a list; the reply is its length.</summary>
     /// <param name="keys">The key command group.</param>
@@ -92,7 +92,7 @@ public static partial class Keys
         CancellationToken cancellationToken = default)
     {
         if (destination.IsNull) throw new ArgumentNullException(nameof(destination));
-        return SortCore<long>(keys, destination, key, skip, take, order, sortType, by, get, flags);
+        return SortCore<long>(keys, destination, key, skip, take, order, sortType, by, get, flags, cancellationToken);
     }
 
     /// <summary>
@@ -118,7 +118,7 @@ public static partial class Keys
         RedisValue by,
         ReadOnlySpan<RedisValue> get,
         CommandFlags flags)
-        => SortCore<RedisValue[]>(keys, default, key, skip, take, order, sortType, by, get, flags);
+        => SortCore<RedisValue[]>(keys, default, key, skip, take, order, sortType, by, get, flags, CancellationToken.None);
 
     /// <summary>The one renderer; the destination is what makes it a write.</summary>
     private static ValueTask<TResult> SortCore<TResult>(
@@ -131,7 +131,8 @@ public static partial class Keys
         SortType sortType,
         RedisValue by,
         ReadOnlySpan<RedisValue> get,
-        CommandFlags flags)
+        CommandFlags flags,
+        CancellationToken cancellationToken)
     {
         // validated before anything is written, so a bad argument throws at the caller rather than
         // halfway through a frame
@@ -221,7 +222,7 @@ public static partial class Keys
         }
 
         var frame = cmd.Complete();
-        return context.SendAsync(ref frame, flags, RespHandlers.Inbuilt<TResult>.Require(), default);
+        return context.SendAsync(ref frame, flags, RespHandlers.Inbuilt<TResult>.Require(), cancellationToken);
     }
 
     /// <summary>A BY/GET pattern with the context's key prefix prepended.</summary>
