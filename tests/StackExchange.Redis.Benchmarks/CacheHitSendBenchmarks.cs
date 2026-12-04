@@ -67,7 +67,7 @@ public class CacheHitSendBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        _cache = new RespClientCache();
+        _cache = new RespClientCache(new CacheOptions { Admission = CacheAdmission.OnFirstMiss }); // one prime must store: the default admits on a repeated miss
         _context = new RespDatabaseContext(new RespContext().WithExecutor(new OneReplyExecutor()).WithCache(_cache));
         _key = new string('k', KeySize);
 
