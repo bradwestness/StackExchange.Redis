@@ -250,7 +250,9 @@ public class SubscriptionRestorationTests(ITestOutputHelper output)
     {
         using var server = new PausedSubscribeServer(output);
         var config = server.GetClientConfig();
-        config.SyncTimeout = 500;
+        // a sync wait far longer than the commands' own timeout: a caller that waited behind the subscribe would see
+        // its UNSUBSCRIBE time out, and throw, every time - not only when a slow runner tipped the race
+        config.SyncTimeout = 10_000;
         config.AsyncTimeout = 500;
         await using var connection = await ConnectionMultiplexer.ConnectAsync(config);
         var subscriber = connection.GetSubscriber();
@@ -264,9 +266,10 @@ public class SubscriptionRestorationTests(ITestOutputHelper output)
         {
             await server.FirstSubscribe.Task.WithTimeout(5000);
 
-            // Sync unsubscribe while the subscribe is in flight queues a fire-and-forget UNSUBSCRIBE
-            // behind it on the pending server, so even if the subscribe then times out (and Message.ComputeResult
-            // drops its late ack), the server still ends up unsubscribed.
+            // Sync unsubscribe while the subscribe is in flight queues the UNSUBSCRIBE behind it on the pending
+            // server, and does not wait for it: its reply cannot arrive before the subscribe's, so waiting would
+            // block for the whole timeout and then return or throw by whichever timer ran out first. Even if the
+            // subscribe then times out (and its late ack is dropped), the server still ends up unsubscribed.
             subscriber.Unsubscribe(channel);
             Assert.False(connection.TryGetSubscription(channel, out _));
             await Assert.ThrowsAsync<RedisTimeoutException>(() => pending.WithTimeout(5000));

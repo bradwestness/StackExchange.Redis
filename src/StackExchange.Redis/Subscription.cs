@@ -896,7 +896,17 @@ public partial class ConnectionMultiplexer
         /// acknowledgement instead would return to the caller with the server still subscribed, and a subscribe that
         /// times out never acknowledges at all.
         /// </summary>
-        private Task SendRetiringUnsubscribe(RedisSubscriber subscriber, in RedisChannel channel, CommandFlags flags)
+        /// <param name="subscriber">The subscriber.</param>
+        /// <param name="channel">The channel.</param>
+        /// <param name="flags">The caller's flags.</param>
+        /// <param name="blocking">
+        /// Whether the caller is synchronous. One that is does not wait for an unsubscribe queued behind an in-flight
+        /// subscribe: that reply cannot arrive before the subscribe's, so the caller (<c>UnsubscribeAll</c> among them)
+        /// would block for the subscribe's whole wait, and then - depending on which of its own wait and the command's
+        /// timeout ran out first - either return or throw. Not waiting does not mean not observing: the unsubscribe is
+        /// still sent as an ordinary command, so a declined or timed-out one is retried. An async caller awaits it.
+        /// </param>
+        private Task SendRetiringUnsubscribe(RedisSubscriber subscriber, in RedisChannel channel, CommandFlags flags, bool blocking)
         {
             MarkRetired();
             if (Volatile.Read(ref _currentServer) is { } server)
@@ -907,7 +917,7 @@ public partial class ConnectionMultiplexer
             if (SendingVia is { } via)
             {
                 Volatile.Write(ref _pendingUnsubscribeVia, via);
-                return SendAsync(subscriber, channel, SubscriptionAction.Unsubscribe, flags, via);
+                return SendAsync(subscriber, channel, SubscriptionAction.Unsubscribe, blocking ? flags | CommandFlags.FireAndForget : flags, via);
             }
 
             return Task.CompletedTask;
@@ -938,7 +948,7 @@ public partial class ConnectionMultiplexer
             CommandFlags flags,
             bool internalCall)
         {
-            WaitUnlessDeclined(subscriber, SendRetiringUnsubscribe(subscriber, channel, flags), flags);
+            WaitUnlessDeclined(subscriber, SendRetiringUnsubscribe(subscriber, channel, flags, blocking: true), flags);
             return true;
         }
 
@@ -949,7 +959,7 @@ public partial class ConnectionMultiplexer
             object? asyncState,
             bool internalCall)
         {
-            return AsTrue(SendRetiringUnsubscribe(subscriber, channel, flags), asyncState);
+            return AsTrue(SendRetiringUnsubscribe(subscriber, channel, flags, blocking: false), asyncState);
         }
 
         private ServerEndPoint? _currentServer;
