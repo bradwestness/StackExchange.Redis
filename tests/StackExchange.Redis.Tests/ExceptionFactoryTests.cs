@@ -54,8 +54,14 @@ public class ExceptionFactoryTests(ITestOutputHelper output, InProcServerFixture
             var outer = Assert.IsType<RedisConnectionException>(ex);
             Assert.Equal(ConnectionFailureType.UnableToResolvePhysicalConnection, outer.FailureType);
             var inner = Assert.IsType<RedisConnectionException>(outer.InnerException);
-            Assert.True(inner.FailureType == ConnectionFailureType.SocketFailure
-                     || inner.FailureType == ConnectionFailureType.InternalFailure);
+            // SocketClosed is what the v4 core's simulation produces: it drops the connection outright (see
+            // RespConnectionManager.SimulateConnectionFailure), where v3 broke one direction of the socket and
+            // reported SocketFailure/InternalFailure. Either way the point stands - the inner exception says why.
+            Assert.True(
+                inner.FailureType is ConnectionFailureType.SocketFailure
+                    or ConnectionFailureType.InternalFailure
+                    or ConnectionFailureType.SocketClosed,
+                $"inner failure: {inner.FailureType}: {inner.Message}");
         }
         finally
         {

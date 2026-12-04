@@ -523,7 +523,10 @@ namespace StackExchange.Redis.Protocol
         public void AppendFormatted<T>(T value) where T : IRespArgument
         {
             DemandCommand();
-            if (value is null) ThrowValueNull();
+
+            // the IsValueType test first: "value is null" on an unconstrained T is a box, which the optimising JIT
+            // removes for a struct but unoptimised (Debug) code executes - one allocation per argument per command
+            if (!typeof(T).IsValueType && value is null) ThrowValueNull();
             value.WriteTo(ref this);
         }
 
@@ -546,7 +549,10 @@ namespace StackExchange.Redis.Protocol
         public void AppendFormatted<T>(T value, string? format) where T : IRespFormattableArgument
         {
             DemandCommand();
-            if (value is null) ThrowValueNull();
+
+            // the IsValueType test first: "value is null" on an unconstrained T is a box, which the optimising JIT
+            // removes for a struct but unoptimised (Debug) code executes - one allocation per argument per command
+            if (!typeof(T).IsValueType && value is null) ThrowValueNull();
             value.WriteTo(ref this, format);
         }
 
@@ -678,8 +684,8 @@ namespace StackExchange.Redis.Protocol
             DemandCommand();
             foreach (ref readonly var item in value)
             {
-                // the only guard here that sits inside a loop
-                if (item is null) ThrowValueNull();
+                // the only guard here that sits inside a loop; IsValueType first, as in AppendFormatted<T>(T)
+                if (!typeof(T).IsValueType && item is null) ThrowValueNull();
                 item.WriteTo(ref this);
             }
         }
