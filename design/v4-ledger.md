@@ -6,7 +6,7 @@ item closes, delete it here and let the commit message hold the story. History a
 entries live in this file's git history. Behaviour differences v3 → v4 that belong in release notes are
 catalogued in `notes/v3-v4-behaviour-audit.md`.
 
-Last updated: 2026-11-17.
+Last updated: 2026-12-04.
 
 ## Decisions waiting on Marc
 
@@ -14,27 +14,20 @@ Each has a default the work proceeds on until answered.
 
 | # | question | default meanwhile |
 |---|---|---|
-| D3 | **Alpha cadence.** Latest is 4.0.165-alpha, cut 2026-11-13 (GitHub Release on `v4` runs `release.yml`). | cut when Marc says; CI green first |
+| D3 | **Alpha cadence.** Latest is 4.0.165-alpha, cut 2026-11-13 (GitHub Release on `v4` runs `release.yml`); the whole 3.5.0 absorption has landed since. | cut when Marc says; CI green first |
 | D4 | **Post the v4-port findings to PR #3251?** Drafted (spin-before-park +2.6% on `incr-conc64` in #3251's own reader; read-size hint is a hypothesis; drain-per-wake does not pay). Outward-facing. | not posted |
+| D8 | **`Proxy.Twemproxy`.** The core has no proxy-specific handling beyond the command map and a couple of `ServerType` checks: port v3's behaviour, or ship 4.0 without proxy support and have the option refuse loudly. | no change: the option is accepted, nothing more |
 
 Closed since the last update: **D5** — SER014 batch/transaction shipped as-is (2ca83a9d) and has not needed
 revisiting: conditions stay on the shipped `Condition` type, `RespBatch`/`RespTransaction` stay structs.
 
 ## Pending work (no decision needed)
 
-- **Windows CI is red at the branch head: `ExceptionFactoryTests.ServerTakesPrecendenceOverSnapshot` (RESP2)**
-  failed on both `v4` push runs since the 3.4.31 merge (c76d4e6b and 0d18c571, both 2026-11-13): expected
-  "The connection to 127.0.0.1:6379 was closed", actual "Aborting (AllowConnect: False)" out of
-  `RespEndpointExecutor.ConnectAsync` via `RespConnectionManager.DialEndpointSoon`. 2 of 2 on push where the
-  same commits' PR runs were green, so it may be ordering/environment — but it is deterministic enough to
-  diagnose before the next alpha. (The 0d18c571 run also hit two known flakes, listed under Watch.) Ubuntu
-  is green on both runs.
 - **Absorb `main` by merging**, little and often; resolve each conflict by re-expressing the change in v4
   terms and say how in the merge message. **The drift-check command is now misleading:** #3298 and #3355 were
   intent-ports squash-merged onto v4, so ancestry is not joined and `git rev-list --count v4..origin/main`
-  overstates (it answers 15 today). Measure drift from the newest `main` commit the last port covered
-  (#3355 covered through #3352). True drift right now: **one commit** — ca51eb6a (#3333, prefer the announce
-  hostname when dialing a cluster node on reconnect, 2026-11-16), not yet ported. The final landing on
+  overstates. Measure drift from the newest `main` commit the last port covered: the 3.5.0 absorption
+  (#3403-#3415) covered through e56835e2 (#3396), so **true drift right now is zero**. The final landing on
   `main` must be a real merge, never a squash.
 - **Cache performance — ideas still to explore** (the design as built, with reasons and rejections:
   `design/client-side-cache.md`; tools: `CacheHitSendBenchmarks` with `--inProcess`, `cache-scaling`,
@@ -60,14 +53,15 @@ revisiting: conditions stay on the shipped `Condition` type, `RespBatch`/`RespTr
   Rejected, with reasons in the commits: per-entry striped refcounts (~150 MB of padded counters),
   pinned-object heap for entries (no better), finalizer-driven slab recycling (interior pointers outlive
   the wrapper; finalizable objects are mid-life by construction).
-- **CancellationToken dropped before `SendAsync`:** geo `SearchCore` passes `default` where the caller's
-  token belongs. #3356 found and fixed the same pattern in `RangeByScoreCore` and `CombineCore`; sweep the
-  remaining internal cores for it.
-- **The core has no `Proxy.Twemproxy` handling** — stated in the code as "a real gap". Decide: port it, or
-  4.0 ships without proxy support and the option refuses loudly.
-- **Test-coverage debts:** nine regression pins (born from production incidents) that died with the old core
+- **CancellationToken dropped before `SendAsync`:** `Geospatial.SearchAsync` takes a token, but `SearchCore`
+  sends with `default` (`Geospatial.Methods.cs`). #3356 fixed the same pattern in `RangeByScoreCore` and
+  `CombineCore`, and f0a25480 in `Scripts.EvaluateAsync`. A sweep for `SendAsync(..., default)` also finds
+  `Bitmaps.Methods.cs`, `Keys.Sort.cs`, `VectorSets.Methods.cs` and `RespContext.cs`: check each for a caller
+  token in scope.
+- **Test-coverage debts:** eight regression pins (born from production incidents) that died with the old core
   and were not re-pinned end-to-end — #2919 teardown misroute, #3282 mid-batch fault injection, cluster
-  tie-breaker probe suppression, `RequestBufferPool` accounting over live traffic, and five more. Behaviour
+  tie-breaker probe suppression, and five more. (`RequestBufferPool` accounting over live traffic was the
+  ninth; #3416 pinned it with `RequestBufferPoolTests`.) Behaviour
   is believed fine; each is a candidate ticket. The list with detail: `notes/v3-v4-behaviour-audit.md`.
 - **Two-core leftovers:**
   - `Subscription._subscribed` / `IsSubscribed` / `AnySubscribed` now mean only "something subscribed
@@ -76,13 +70,14 @@ revisiting: conditions stay on the shipped `Condition` type, `RespBatch`/`RespTr
   - Topology flows both ways between `RespTopology` and `ServerSelectionStrategy` ("phase D").
 - **Subscription re-aim waits for its in-flight send to fail** (instant on Linux, ~2s on Windows, a connect
   timeout for a dropped SYN). Fixing it means de-duplicating a subscription that lands on two nodes — the
-  problem PR #3353 addresses on `main` (overlapping subscription restores cannot register on two servers);
-  when that lands, port the approach rather than inventing a second one. Not urgent.
+  problem main's #3353 addressed, now ported in #3407 (overlapping subscription restores cannot register on
+  two servers). Re-measure the wait on top of #3407 before building on it. Not urgent.
 - **An abandoned connect (timeout) keeps its socket in SYN-SENT until the OS gives up** — default mode calls
   `ConnectAsync` without the token (5 blackholed attempts left 5 sockets; dedicated mode, which connects
   synchronously with cancellation disposing the socket, leaves none).
-- **Prose still says "the new core".** The rename pass (a1673a96) renamed types and members only; ~35 files
-  across `src/` and `docs/` still say "the new core" / "old core" where there is now one. A wording pass to
+- **Prose still says "the new core".** The rename pass (a1673a96) renamed types and members only; 29 files
+  across `src/` and `docs/` (44 more in `design/`, `notes/` and `tests/`) still say "the new core" / "old
+  core" where there is now one. A wording pass to
   "the connection manager" (or just "the core") — noisy, so its own commit.
 - **`MaintenanceOptInServerTests.SequenceIdsAdvanceAndCanBeRepeated` fails when its class runs alone** (5 of
   5; usually passes in the full suite): `SendShardNotification` reaches 0 connections where 1 opted in — the
@@ -94,6 +89,10 @@ revisiting: conditions stay on the shipped `Condition` type, `RespBatch`/`RespTr
 
 ### Watch (flakes, not yet reproducible)
 
+- **`ExceptionFactoryTests.NoConnectionException`** (abortOnConnect: False, connCount: 12, RESP2) — once,
+  Ubuntu push run of 079192e0 (2026-12-04), a commit that does not touch that path; green on every run
+  either side. Same class as the `ServerTakesPrecendenceOverSnapshot` overwrite fixed in #3360, so check
+  for a sibling race first if it recurs.
 - **"Nothing inbound" timeouts in `RespCacheChurnTests`** — 2026-10-09, 2026-10-10 (Ubuntu) and 2026-10-12
   (Windows net10.0), purely async tests, clean locally over 25 class runs + 5 full suites. If it recurs,
   take a dump mid-stall (the 2026-10-09 inline-completion stall was found that way) rather than retrying.
@@ -157,9 +156,16 @@ revisiting: conditions stay on the shipped `Condition` type, `RespBatch`/`RespTr
   blocking pins throughput to the serial 1/N ceiling — RespFest work league, `results/work-league-20261007`,
   against Respire's `CompletionScheduler`). The one variant left: batching pool wakes per parse pass with
   continuations kept asynchronous.
-- **Non-nullable `AppendFormatted(long)` / `(double)` overloads** on `RespRequestBuilder`, beside today's
-  `long?`/`double?` (asked for by the NRedisStack port). Needs an overload-resolution sweep across the
-  interpolated call sites before adding.
+- **Non-nullable `AppendFormatted(double)` overload** on `RespRequestBuilder`, beside today's `double?`
+  (asked for by the NRedisStack port; `long` landed with #3419's integer holes). Needs an overload-resolution
+  sweep across the interpolated call sites before adding.
+- **Builder "reserve"** (render once, send many without consuming): under consideration only. It needs a
+  concrete render-once/send-many caller with a measured cost, since the saving is the render of a cache hit
+  (~30-60ns), and a static pre-built frame is wrong across multiplexers.
+- **The C# 15 memory-safety rules** (`updated-memory-safety-rules`): sized on SDK 11.0.100 and shelved until
+  .NET 12 / C# 16. No shims are needed (the attributes are synthesized on every TFM), but it is ~150-250
+  edits, about half of them `stackalloc` under the module-wide `[SkipLocalsInit]`, and it needs
+  `LangVersion=preview` in the shipped package while the design is still moving.
 - **`IServer` overload audit:** the overload-minimalism audit (`notes/api-surface/overload-audit.md`, acted
   on in #3356) deliberately did not examine `IServer` — large, node-scoped, mostly one method per command,
   but unexamined.
@@ -174,6 +180,19 @@ revisiting: conditions stay on the shipped `Condition` type, `RespBatch`/`RespTr
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-04: ledger refresh.** Closed since 2026-11-17 and removed above: the Windows-red
+  `ServerTakesPrecendenceOverSnapshot` (#3360: a declined dial no longer overwrites the endpoint's last
+  fault), the #3333 drift (#3359), the #3353 port (#3407), and the `RequestBufferPool` coverage debt
+  (#3416). Twemproxy moved from Pending to Decisions (D8).
+- **Late November / December, shipped in order:** the **main 3.5.0 absorption** (#3399, #3403-#3415:
+  pub/sub channel slots, overlapping-restore de-dup, ack-driven retirement and heartbeat subscribe retry,
+  non-blocking sentinel recovery and replica reconcile, LOADING-replica reroute, `ReauthenticateAsync`,
+  Redis 8.12 commands, the 3.5.0 API surface); #3401 the generated scripts/functions design; #3398 the
+  NOSCRIPT retry built from the rendered EVALSHA; #3404 transactions honour replica preference and profile
+  as EXEC; #3405 retry-transaction proxy tasks; #3416 `RequestBufferPool` honoured for request staging,
+  request hashes computed once; #3417 the two Debug-only test failures; #3419 integer holes on C# 10-12;
+  #3421 a sync unsubscribe no longer waits behind an in-flight subscribe; #3422/#3423
+  `RespRequestBuilder.Holder`, to carry a part-built request across an `await`.
 - **2026-11-17: ledger refresh.** Closed since 2026-10-13 and removed above, the headline being the
   **method-replaying decorators are gone** (#3338 + the tx-retry work): `KeyPrefixed*` (~4,100 lines of
   member-by-member tests with them), `RetryDatabase`, `RetryTransaction`, the `[AutoDatabase]` generator and
@@ -200,7 +219,6 @@ Newest first; closed entries are deleted (this file's git history holds them).
   sequential, −18…−26% at high concurrency — the rest is the mode itself (twice the frames each way).
   Mechanism and tests: `design/command-flow.md`, `RespSequenceCheckTests`, `HighIntegrityWireTests`.
 - `v4` branched 2026-10-06 from `marc/v4-core-operation`; packages compute as `4.0.N-alpha` (latest
-  4.0.165-alpha, 2026-11-13), assembly version `4.0.0.0`. `main` drift: 1 commit (#3333; see Pending —
-  the rev-list count overstates since the squashed intent-ports). CI at the branch head 0d18c571: Ubuntu
-  green; Windows red on `ServerTakesPrecendenceOverSnapshot` (see Pending). The #3356 PR runs were fully
-  green on both platforms.
+  4.0.165-alpha, 2026-11-13), assembly version `4.0.0.0`. `main` drift: none (the 3.5.0 absorption covered
+  through #3396; the rev-list count overstates since the squashed intent-ports). CI at the branch head
+  1dbae68c: green on Ubuntu and Windows.

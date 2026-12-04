@@ -193,7 +193,8 @@ end-to-end. Each is a candidate ticket, not a known bug:
    both backlog policies) is not.
 3. **Cluster tie-breaker probe suppression** (and the one-unslotted-first-round residue of #2970):
    preserved in source, unpinned by tests.
-4. **`RequestBufferPool` rents-vs-returns accounting over live traffic** (the old
+4. **Paid in #3416** (`RequestBufferPoolTests.LargeRequestsAreBufferedInTheConfiguredPoolAndReturnedOnce`).
+   **`RequestBufferPool` rents-vs-returns accounting over live traffic** (the old
    `RenderedArgsLeakTests`); the pool is still consumed (`RespTransportFactory`), only property
    round-trip is tested. A sibling bug (the configured *response* pool being silently ignored) was
    caught and fixed in-branch by a strengthened test — this is exactly the class of regression to pin.
