@@ -902,7 +902,7 @@ window between `Compose` and `Execute` is arbitrary user code, and CS1657 means 
 held in a `using` while also being passed by `ref` — so a throwing window needs `try`/`finally` calling
 `Dispose`, not `using`.
 
-### 4.2 Across an `await`: `RespRequestBuilderHolder`
+### 4.2 Across an `await`: `RespRequestBuilder.Holder`
 
 The builder is a `ref struct`, so a composition that needs an `await` mid-way - floated on #3364 - needs
 somewhere on the heap to park it. The shape is **one holder per operation with move-in/move-out**, not a

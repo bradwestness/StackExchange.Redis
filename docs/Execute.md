@@ -83,10 +83,10 @@ long removed = await ctx.SendAsync<long>(ref del);
 
 ### Holding a command across an `await`
 
-The builder `Compose` returns is a `ref struct`, so it can't be kept across an `await`. If you need to await something while you build the command, park the builder in a `RespRequestBuilderHolder`:
+The builder `Compose` returns is a `ref struct`, so it can't be kept across an `await`. If you need to await something while you build the command, park the builder in a `RespRequestBuilder.Holder`:
 
 ```csharp
-using var holder = new RespRequestBuilderHolder();
+using var holder = new RespRequestBuilder.Holder();
 
 var cmd = ctx.Compose($"{Set} {key} {value}");
 holder.Store(ref cmd);                 // cmd is now empty

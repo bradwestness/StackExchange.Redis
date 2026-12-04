@@ -19,7 +19,7 @@ namespace StackExchange.Redis.Protocol
     /// compiler-supplied <c>formattedCount</c> the argument count. See <c>design/interpolated-resp-writer.md</c>.
     /// </remarks>
     [InterpolatedStringHandler]
-    public ref struct RespRequestBuilder
+    public ref partial struct RespRequestBuilder
     {
         /// <summary>'*' plus an int32 text form plus CRLF; reserved at the front so the header can be
         /// back-filled right-aligned once the final argument count is known.</summary>
@@ -52,7 +52,7 @@ namespace StackExchange.Redis.Protocol
         private bool _hasCommand;
         private RedisCommand _command; // the command's IDENTITY, for routing and diagnostics; the
                                        // bytes are already written, so this is never used to render
-        private RespRequestBuilderHolder? _holder; // set while taken from a holder, which owns the buffer meanwhile
+        private Holder? _holder; // set while taken from a holder, which owns the buffer meanwhile
 
         /// <summary>Compose against a database context.</summary>
         /// <param name="literalLength">Total length of the literal segments; compiler-supplied.</param>
@@ -987,7 +987,7 @@ namespace StackExchange.Redis.Protocol
 
         /// <summary>Return the buffer to the pool, if it has not already been handed to a frame.</summary>
         /// <remarks>
-        /// A builder taken from a <see cref="RespRequestBuilderHolder"/> hands its buffer back through the holder,
+        /// A builder taken from a <see cref="Holder"/> hands its buffer back through the holder,
         /// which owns it meanwhile; if the holder has already been disposed, it has already returned it.
         /// </remarks>
         public void Dispose()
@@ -997,60 +997,6 @@ namespace StackExchange.Redis.Protocol
             _buffer = null!;
             _holder = null;
             if (buffer is not null && (holder is null || holder.Release(buffer))) ArrayPool<byte>.Shared.Return(buffer);
-        }
-
-        /// <summary>Move this builder's state into <paramref name="holder"/>, leaving this builder empty.</summary>
-        /// <param name="holder">The holder to store into.</param>
-        internal void StoreInto(RespRequestBuilderHolder holder)
-        {
-            if (_buffer is null) throw new InvalidOperationException("There is nothing to store: this builder has already been stored, sent or disposed.");
-            if (_holder is null)
-            {
-                // a fresh builder; the holder must not still be lending one out, or that one would be orphaned
-                if (holder.OwnsAny) throw new InvalidOperationException("This holder already owns a builder: store the one taken from it, or send or dispose that one first.");
-            }
-            else if (!ReferenceEquals(_holder, holder))
-            {
-                throw new InvalidOperationException("This builder was taken from a different holder.");
-            }
-            else if (!holder.Owns(_buffer))
-            {
-                ThrowHolderDisposed(ref this);
-            }
-
-            holder.Hold(_buffer, _context, _offset, _args, _argIndex, _slot, _keyBitmap, _keyCount, _keyOffsetA, _keyOffsetB, _hasCommand, _command);
-            this = default; // a move: the holder owns the buffer now, and the local must not reach it
-        }
-
-        /// <summary>Rebuild a builder from a holder's stored state; the holder keeps ownership of the buffer.</summary>
-        /// <param name="holder">The holder, which has just been checked to hold a builder.</param>
-        /// <param name="buffer">The holder's buffer.</param>
-        internal RespRequestBuilder(RespRequestBuilderHolder holder, byte[] buffer)
-        {
-            _context = holder.Context!;
-            _buffer = buffer;
-            _offset = holder.Offset;
-            _args = holder.Args;
-            _argIndex = holder.ArgIndex;
-            _slot = holder.Slot;
-            _keyBitmap = holder.KeyBitmap;
-            _keyCount = holder.KeyCount;
-            _keyOffsetA = holder.KeyOffsetA;
-            _keyOffsetB = holder.KeyOffsetB;
-            _hasCommand = holder.HasCommand;
-            _command = holder.Command;
-            _holder = holder;
-        }
-
-        /// <summary>
-        /// Refuse to use a builder whose holder was disposed while it was taken: the holder returned the buffer to
-        /// the pool, so this builder's view of it is stale, and must neither be written nor returned again.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining), DoesNotReturn]
-        private static void ThrowHolderDisposed(scoped ref RespRequestBuilder @this)
-        {
-            @this = default; // the holder already returned the buffer; returning it here would be a second return
-            throw new ObjectDisposedException(nameof(RespRequestBuilderHolder), "The holder this builder was taken from has been disposed.");
         }
 
         /// <summary>Refuse to write an argument before the command.</summary>

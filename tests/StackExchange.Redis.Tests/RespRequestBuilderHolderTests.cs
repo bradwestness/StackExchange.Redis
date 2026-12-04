@@ -7,7 +7,7 @@ using Xunit;
 namespace StackExchange.Redis.Tests;
 
 /// <summary>
-/// <see cref="RespRequestBuilderHolder"/>: a part-built request held across an <c>await</c>, with the holder owning the
+/// <see cref="RespRequestBuilder.Holder"/>: a part-built request held across an <c>await</c>, with the holder owning the
 /// buffer throughout - stored, taken out, grown while out, and when the code between take and send throws.
 /// </summary>
 public class RespRequestBuilderHolderTests
@@ -41,7 +41,7 @@ public class RespRequestBuilderHolderTests
     {
         var executor = new FakeExecutor("+OK\r\n") { CaptureKeys = true };
         var ctx = Context(executor);
-        using var holder = new RespRequestBuilderHolder();
+        using var holder = new RespRequestBuilder.Holder();
 
         // the documented shape, inline: a ref struct local in an async method is fine from C# 13, provided no
         // live value of it crosses the await - which is exactly what Store guarantees
@@ -63,7 +63,7 @@ public class RespRequestBuilderHolderTests
     public void StoringEmptiesTheLocal()
     {
         var ctx = new RespContext();
-        using var holder = new RespRequestBuilderHolder();
+        using var holder = new RespRequestBuilder.Holder();
         var cmd = ctx.Compose($"{Set} {(RedisKey)"k"} {(RedisValue)"v"}");
         holder.Store(ref cmd);
 
@@ -80,7 +80,7 @@ public class RespRequestBuilderHolderTests
     public void AGrowthWhileTakenIsTrackedByTheHolder()
     {
         var ctx = new RespContext();
-        using var holder = new RespRequestBuilderHolder();
+        using var holder = new RespRequestBuilder.Holder();
         var cmd = ctx.Compose($"{Set} {(RedisKey)"k"}");
         holder.Store(ref cmd);
 
@@ -103,7 +103,7 @@ public class RespRequestBuilderHolderTests
     public void AThrowWhileTakenLeavesTheBufferWithTheHolder()
     {
         var ctx = new RespContext();
-        var holder = new RespRequestBuilderHolder();
+        var holder = new RespRequestBuilder.Holder();
         var cmd = ctx.Compose($"{Set} {(RedisKey)"k"}");
         holder.Store(ref cmd);
         holder.Take(out cmd);
@@ -125,7 +125,7 @@ public class RespRequestBuilderHolderTests
     public void DisposingATakenBuilderEmptiesTheHolder()
     {
         var ctx = new RespContext();
-        using var holder = new RespRequestBuilderHolder();
+        using var holder = new RespRequestBuilder.Holder();
         var cmd = ctx.Compose($"{Set} {(RedisKey)"k"}");
         holder.Store(ref cmd);
         holder.Take(out cmd);
@@ -143,7 +143,7 @@ public class RespRequestBuilderHolderTests
     {
         var executor = new FakeExecutor(":1\r\n", ":1\r\n", ":1\r\n") { CaptureKeys = true };
         var ctx = Context(executor);
-        using var holder = new RespRequestBuilderHolder();
+        using var holder = new RespRequestBuilder.Holder();
 
         for (int i = 0; i < 3; i++)
         {
@@ -157,7 +157,7 @@ public class RespRequestBuilderHolderTests
         Assert.Equal(["*2|$3|DEL|$5|key:0|", "*2|$3|DEL|$5|key:1|", "*2|$3|DEL|$5|key:2|"], executor.Sent);
     }
 
-    private static void StoreDel(RespContext ctx, RespRequestBuilderHolder holder, RedisKey key)
+    private static void StoreDel(RespContext ctx, RespRequestBuilder.Holder holder, RedisKey key)
     {
         var cmd = ctx.Compose($"{Del} {key}");
         holder.Store(ref cmd);
@@ -167,7 +167,7 @@ public class RespRequestBuilderHolderTests
     public void AnAppendWhileTakenKeepsTheHolder()
     {
         var ctx = new RespContext();
-        using var holder = new RespRequestBuilderHolder();
+        using var holder = new RespRequestBuilder.Holder();
         var cmd = ctx.Compose($"{Set} {(RedisKey)"k"}");
         holder.Store(ref cmd);
         holder.Take(out cmd);
@@ -180,7 +180,7 @@ public class RespRequestBuilderHolderTests
     [Fact]
     public void TakingFromAnEmptyHolderThrows()
     {
-        using var holder = new RespRequestBuilderHolder();
+        using var holder = new RespRequestBuilder.Holder();
         Assert.Throws<InvalidOperationException>(() => holder.Take(out _));
     }
 
@@ -188,7 +188,7 @@ public class RespRequestBuilderHolderTests
     public void TakingTwiceThrows()
     {
         var ctx = new RespContext();
-        using var holder = new RespRequestBuilderHolder();
+        using var holder = new RespRequestBuilder.Holder();
         var cmd = ctx.Compose($"{Set} {(RedisKey)"k"}");
         holder.Store(ref cmd);
         holder.Take(out cmd);
@@ -199,7 +199,7 @@ public class RespRequestBuilderHolderTests
     [Fact]
     public void StoringAnEmptyBuilderThrows()
     {
-        using var holder = new RespRequestBuilderHolder();
+        using var holder = new RespRequestBuilder.Holder();
         var empty = default(RespRequestBuilder);
         Assert.IsType<InvalidOperationException>(Catch(ref empty, holder.Store));
         Assert.False(holder.OwnsAny);
@@ -209,7 +209,7 @@ public class RespRequestBuilderHolderTests
     public void StoringAFreshBuilderWhileOneIsOutThrows()
     {
         var ctx = new RespContext();
-        using var holder = new RespRequestBuilderHolder();
+        using var holder = new RespRequestBuilder.Holder();
         var first = ctx.Compose($"{Set} {(RedisKey)"a"}");
         holder.Store(ref first);
         holder.Take(out first);
@@ -228,8 +228,8 @@ public class RespRequestBuilderHolderTests
     public void StoringIntoADifferentHolderThrows()
     {
         var ctx = new RespContext();
-        using var mine = new RespRequestBuilderHolder();
-        using var other = new RespRequestBuilderHolder();
+        using var mine = new RespRequestBuilder.Holder();
+        using var other = new RespRequestBuilder.Holder();
         var cmd = ctx.Compose($"{Set} {(RedisKey)"k"}");
         mine.Store(ref cmd);
         mine.Take(out cmd);
@@ -244,7 +244,7 @@ public class RespRequestBuilderHolderTests
     public void ADisposedHolderRefusesStoreAndTake()
     {
         var ctx = new RespContext();
-        var holder = new RespRequestBuilderHolder();
+        var holder = new RespRequestBuilder.Holder();
         holder.Dispose();
         var cmd = ctx.Compose($"{Set} {(RedisKey)"k"}");
         Assert.IsType<ObjectDisposedException>(Catch(ref cmd, holder.Store));
@@ -256,7 +256,7 @@ public class RespRequestBuilderHolderTests
     public void ABuilderWhoseHolderWasDisposedRefusesToSend()
     {
         var ctx = new RespContext();
-        var holder = new RespRequestBuilderHolder();
+        var holder = new RespRequestBuilder.Holder();
         var cmd = ctx.Compose($"{Set} {(RedisKey)"k"}");
         holder.Store(ref cmd);
         holder.Take(out cmd);
@@ -270,7 +270,7 @@ public class RespRequestBuilderHolderTests
     public void ABuilderWhoseHolderWasDisposedRefusesToGrow()
     {
         var ctx = new RespContext();
-        var holder = new RespRequestBuilderHolder();
+        var holder = new RespRequestBuilder.Holder();
         var cmd = ctx.Compose($"{Set} {(RedisKey)"k"}");
         holder.Store(ref cmd);
         holder.Take(out cmd);
