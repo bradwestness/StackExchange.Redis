@@ -77,6 +77,41 @@ public class InterpolatedWriterBenchmarks
         return frame.ArgCount;
     }
 
+    // ---- integer holes: the exact int/long overloads, versus the RedisValue route they replaced ---------
+    // EXPIRE key {seconds}: one key and one integer. Small values take WriteRaw's fast path (to 999); the
+    // large one is the general path, which formats twice (once to measure, once in place).
+
+    private readonly int _small = 300;
+    private readonly long _large = 1_700_000_000_123;
+
+    [BenchmarkCategory("IntSmall"), Benchmark(Baseline = true)]
+    public int IntSmall_ViaRedisValue()
+    {
+        using var frame = _ctx.Render(RedisCommand.EXPIRE, $"{_key}{(RedisValue)_small}");
+        return frame.ArgCount;
+    }
+
+    [BenchmarkCategory("IntSmall"), Benchmark]
+    public int IntSmall_Direct()
+    {
+        using var frame = _ctx.Render(RedisCommand.EXPIRE, $"{_key}{_small}");
+        return frame.ArgCount;
+    }
+
+    [BenchmarkCategory("LongLarge"), Benchmark(Baseline = true)]
+    public int LongLarge_ViaRedisValue()
+    {
+        using var frame = _ctx.Render(RedisCommand.EXPIRE, $"{_key}{(RedisValue)_large}");
+        return frame.ArgCount;
+    }
+
+    [BenchmarkCategory("LongLarge"), Benchmark]
+    public int LongLarge_Direct()
+    {
+        using var frame = _ctx.Render(RedisCommand.EXPIRE, $"{_key}{_large}");
+        return frame.ArgCount;
+    }
+
     /// <summary>A trivial reusable buffer writer, so buffer management is not part of the measurement.</summary>
     private sealed class Reusable : IBufferWriter<byte>
     {

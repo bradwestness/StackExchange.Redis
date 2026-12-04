@@ -30,6 +30,8 @@ await db.Context.SendAsync<RedisValue>($"GET {name}");           // NOT a key: n
 
 On a single non-clustered server with no key prefix the two behave identically, which is exactly why the second one survives testing.
 
+Numbers are written as their text: `$"EXPIRE {key} {300}"` needs no cast, with any integer type and on any language version from C# 10. A *nullable* number writes no argument at all when it is null - not an empty one - which is what you want for an optional count or limit.
+
 Name the reply type you want - `RedisValue`, `long`, `bool`, `double`, `string`, `ReadOnlyLease<T>`, or `RespResult` for the raw reply (see [Reading the result](#reading-the-result) below, and dispose it). `CommandFlags` and a `CancellationToken` follow the string:
 
 ```csharp

@@ -396,6 +396,8 @@ StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(System.TimeSpan?
 StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(double? value) -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(float value) -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(float? value) -> void
+StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(int value) -> void
+StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(long value) -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(long? value) -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(scoped System.ReadOnlySpan<StackExchange.Redis.RedisKey> value) -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(scoped System.ReadOnlySpan<StackExchange.Redis.RedisValue> value) -> void

@@ -71,8 +71,8 @@ public partial class InterpolatedAppendTests
 
         // a float is not widened to double first: exponential form is legal here, but widening adds
         // digits that were never in the value - 1.5e20f became 1.500000030061316E+20. The float overload
-        // is only viable because AppendFormatted(long?) carries OverloadResolutionPriority: without it an
-        // int hole is ambiguous between long? and float, since int converts implicitly to both.
+        // is only viable because the exact int/long overloads exist: without them an int hole is
+        // ambiguous between long? and float, since int converts implicitly to both.
         using var single = Ctx.Render($"{RedisCommand.GET}{(RedisKey)"k"}{1.5e20f}");
         Assert.Equal("*3|$3|GET|$1|k|$7|1.5E+20|", Text(single));
 
@@ -80,9 +80,64 @@ public partial class InterpolatedAppendTests
         using var singleLifted = Ctx.Render($"{RedisCommand.GET}{(RedisKey)"k"}{liftedSingle}");
         Assert.Equal("*3|$3|GET|$1|k|$7|1.5E+20|", Text(singleLifted));
 
-        // and the priority does its job: an integer hole still means an integer, not a float
+        // and an integer hole still means an integer, not a float
         using var whole = Ctx.Render($"{RedisCommand.GET}{(RedisKey)"k"}{12345}");
         Assert.Equal("*3|$3|GET|$1|k|$5|12345|", Text(whole));
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(9L)]
+    [InlineData(10L)]
+    [InlineData(99L)]
+    [InlineData(100L)]
+    [InlineData(999L)]
+    [InlineData(1000L)]
+    [InlineData(-1L)]
+    [InlineData(-9L)]
+    [InlineData(-10L)]
+    [InlineData(-99L)]
+    [InlineData(-100L)]
+    [InlineData(int.MaxValue)]
+    [InlineData(int.MinValue)]
+    [InlineData(long.MaxValue)]
+    [InlineData(long.MinValue)]
+    public void IntegerHolesRenderAsTheRedisValueDoes(long value)
+    {
+        // the int and long overloads write straight into the frame, with fast paths for small values, rather
+        // than going through RedisValue - so they are held to exactly what RedisValue writes, either side of
+        // every fast-path boundary and at the extremes
+        using var expected = Ctx.Render($"{RedisCommand.GET}{(RedisKey)"k"}{(RedisValue)value}");
+        using var asLong = Ctx.Render($"{RedisCommand.GET}{(RedisKey)"k"}{value}");
+        Assert.Equal(Text(expected), Text(asLong));
+        Assert.Equal(3, asLong.ArgCount);
+
+        if (value is >= int.MinValue and <= int.MaxValue)
+        {
+            using var asInt = Ctx.Render($"{RedisCommand.GET}{(RedisKey)"k"}{(int)value}");
+            Assert.Equal(Text(expected), Text(asInt));
+        }
+
+        long? nullable = value;
+        using var lifted = Ctx.Render($"{RedisCommand.GET}{(RedisKey)"k"}{nullable}");
+        Assert.Equal(Text(expected), Text(lifted));
+    }
+
+    [Fact]
+    public void IntegerHolesSurviveABufferGrowth()
+    {
+        // the widest integers, enough of them to outgrow the initial rent several times over: every write
+        // reserves for the widest form before it measures the real one
+        var cmd = Ctx.Compose($"{RedisCommand.RPUSH}{(RedisKey)"k"}");
+        var expected = new StringBuilder("*202|$5|RPUSH|$1|k|");
+        for (int i = 0; i < 100; i++)
+        {
+            cmd.Append($"{long.MinValue}{i}");
+            expected.Append("$20|-9223372036854775808|$").Append(i.ToString().Length).Append('|').Append(i).Append('|');
+        }
+
+        using var frame = Ctx.Render(ref cmd);
+        Assert.Equal(expected.ToString(), Text(frame));
     }
 
     [Fact]

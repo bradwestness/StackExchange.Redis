@@ -743,6 +743,44 @@ namespace StackExchange.Redis.Protocol
         /// </remarks>
         public void AppendFormatted(string? value) => AppendFormatted(value.AsRedisValue());
 
+        /// <summary>Append an integer argument.</summary>
+        /// <param name="value">The value.</param>
+        /// <remarks>
+        /// <para>
+        /// <b>An exact match, so an <see cref="int"/> hole binds here on every language version.</b>
+        /// Without it the nearest candidates are <see cref="AppendFormatted(long?)"/> and
+        /// <see cref="AppendFormatted(float)"/>: an <c>int</c> converts implicitly to both and neither is
+        /// better. That used to be settled by <see cref="OverloadResolutionPriorityAttribute"/> on the
+        /// <c>long?</c> overload, which C# 12 and earlier ignore - and C# 12 is the default on .NET 8 - so
+        /// <c>$"{cmd}{key}{5}"</c> was CS0121 there. The narrower types (<see cref="short"/>,
+        /// <see cref="byte"/> and so on) land here too, since <c>int</c> is a better target than either;
+        /// <see cref="uint"/> lands on <see cref="AppendFormatted(long)"/>.
+        /// </para>
+        /// <para>
+        /// <b>And no priority attribute now</b>, on this or on <c>long?</c>: the priority is applied before
+        /// betterness, so a <c>long?</c> that outranked these would take every integer hole on C# 13 and
+        /// later - including its own call to <see cref="AppendFormatted(long)"/>, which recursed until the
+        /// stack overflowed.
+        /// </para>
+        /// <para>
+        /// <b>Written straight into the frame</b> rather than through <see cref="RedisValue"/>: no
+        /// storage-type switch to measure it and a second to copy it, and small values - the counts,
+        /// indexes and limits that are most of what goes in an integer hole - take a fast path.
+        /// </para>
+        /// </remarks>
+        public void AppendFormatted(int value) => AppendFormatted((long)value);
+
+        /// <inheritdoc cref="AppendFormatted(int)"/>
+        public void AppendFormatted(long value)
+        {
+            DemandCommand();
+            Ensure(BulkReservation(Format.MaxInt64TextLen));
+            var span = _buffer.AsSpan(_offset);
+            span[0] = (byte)'$';
+            _offset += RespWire.WriteRaw(span, value, withLengthPrefix: true, offset: 1); // {len} CRLF {value} CRLF
+            CountArguments();
+        }
+
         /// <summary>
         /// Append an optional number: the value when it has one, and <b>nothing at all</b> when it does
         /// not - no argument, and nothing added to the argument count.
@@ -762,13 +800,14 @@ namespace StackExchange.Redis.Protocol
         /// <para>
         /// <see cref="long"/> rather than one overload per width, because the lifted implicit conversion
         /// carries <c>int?</c> here - and beats the user-defined conversion to <see cref="RedisValue"/>,
-        /// so a nullable hole binds to this without the caller asking.
+        /// so a nullable hole binds to this without the caller asking. Unlike the non-nullable
+        /// <see cref="int"/>, it needs no exact overload to compile on C# 12: <c>long?</c> is a better
+        /// target than <c>float?</c>, because one converts to the other and not back.
         /// </para>
         /// </remarks>
-        [OverloadResolutionPriority(1)] // integral holes prefer this over the float overload below
         public void AppendFormatted(long? value)
         {
-            if (value is long actual) AppendFormatted((RedisValue)actual);
+            if (value is long actual) AppendFormatted(actual);
         }
 
         /// <summary>Append an unsigned 64-bit argument.</summary>
@@ -792,10 +831,10 @@ namespace StackExchange.Redis.Protocol
         /// were never in the value: <c>1.5e20f</c> went out as <c>1.500000030061316E+20</c>, the double
         /// nearest that float rather than the float the caller wrote.
         /// <para>
-        /// This overload is only viable because <see cref="AppendFormatted(long?)"/> carries
-        /// <see cref="OverloadResolutionPriorityAttribute"/>: without it every <see cref="int"/> hole
-        /// becomes ambiguous between <c>long?</c> and <c>float</c>, since an <c>int</c> converts
-        /// implicitly to both and neither is better. The priority says which one an integer means.
+        /// This overload is only viable because the integer holes are settled elsewhere: an <see cref="int"/>
+        /// converts implicitly to both <c>long?</c> and <c>float</c>, and neither is better. The exact
+        /// <see cref="AppendFormatted(int)"/> and <see cref="AppendFormatted(long)"/> decide it, on every
+        /// language version, by being better targets than either.
         /// </para>
         /// </remarks>
         public void AppendFormatted(float value)
