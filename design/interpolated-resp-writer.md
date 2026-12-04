@@ -902,6 +902,29 @@ window between `Compose` and `Execute` is arbitrary user code, and CS1657 means 
 held in a `using` while also being passed by `ref` — so a throwing window needs `try`/`finally` calling
 `Dispose`, not `using`.
 
+### 4.2 Across an `await`: `RespRequestBuilderHolder`
+
+The builder is a `ref struct`, so a composition that needs an `await` mid-way - floated on #3364 - needs
+somewhere on the heap to park it. The shape is **one holder per operation with move-in/move-out**, not a
+dehydrated object per suspension: a per-suspension object would be a different `using` target on each pass of
+a loop, which is exactly where `using` stops helping.
+
+- `Store(ref builder)` moves the state in and resets the local to `default` (the §4.1 move idiom);
+  `Take(out builder)` moves it back out.
+- **The holder owns the buffer from the first `Store` until the send, including while the builder is out.**
+  The out-window is where the throws are (an append, a cancelled send), and the taken builder is a local that
+  cannot be a `using` variable (CS1657). So the taken builder carries a reference back to its holder:
+  `Grow` reports the swapped array (or the holder's `Dispose` would return the old array a second time and leak
+  the new one), and `Complete`/`Dispose` release it through the holder. Holder `Dispose` is then correct on
+  either side of a `Take`.
+- A generation token turned out to be unnecessary: the move already makes a stale stack copy `default`.
+- Misuse throws rather than sharing a buffer: take when empty, store an empty builder, store a fresh builder
+  while one is out (it would orphan the one out), store into a different holder. A builder whose holder was
+  disposed while out throws `ObjectDisposedException` at `Complete` and at `Grow` - the two points where a stale
+  array would otherwise be reached again; a plain write into the stale array between them is not detected.
+- A class, not a struct: a `using var` local is read-only, so a mutating `Store` on a struct holder would run on
+  a defensive copy.
+
 ---
 
 ## 5. Key and slot accumulation

@@ -81,6 +81,30 @@ long removed = await ctx.SendAsync<long>(ref del);
 - **Send it once.** Sending consumes it. If something between `Compose` and the send can throw, use `try`/`finally` and call `Dispose()` on it - it cannot be a `using` variable, because it is passed by `ref`.
 - **For a command whose arguments are all known**, the single-expression `db.Context.SendAsync<T>($"...")` above is simpler and just as cheap; `Compose` is for when they are not.
 
+### Holding a command across an `await`
+
+The builder `Compose` returns is a `ref struct`, so it can't be kept across an `await`. If you need to await something while you build the command, park the builder in a `RespRequestBuilderHolder`:
+
+```csharp
+using var holder = new RespRequestBuilderHolder();
+
+var cmd = ctx.Compose($"{Set} {key} {value}");
+holder.Store(ref cmd);                 // cmd is now empty
+
+TimeSpan ttl = await GetTtlAsync();    // anything at all
+
+holder.Take(out cmd);
+cmd.AppendFormatted((RedisValue)"EX");
+cmd.AppendFormatted((long)ttl.TotalSeconds);
+bool ok = await ctx.SendAsync<bool>(ref cmd);
+```
+
+- **The holder is what you dispose.** It owns the command's pooled buffer from the first `Store` until the command is sent, including while it's taken out, so a single `using` on the holder covers an exception anywhere in between. You can't do that with the builder itself, because it's passed by `ref`.
+- **`Store` and `Take` move the builder.** `Store` empties your local, and `Take` empties the holder. Sending or disposing the taken builder also empties the holder, so the same holder can carry a new command on each pass of a loop.
+- **Misuse throws** rather than letting two places share a buffer: taking from an empty holder, storing an empty builder, storing a second builder while one taken from this holder is still out, or storing a builder taken from another holder.
+- **Dispose the holder last.** A builder whose holder was disposed while it was out throws `ObjectDisposedException` when it's sent.
+- **This shape needs C# 13 or later**, which allows a `ref struct` local in an `async` method as long as no live value crosses an `await`. On earlier language versions, put the `Compose`/`Store` and the `Take`/append in small synchronous helpers, and keep only the holder in the `async` method.
+
 `ExecuteResp`: the `IDatabase` form
 ---
 

@@ -52,6 +52,7 @@ namespace StackExchange.Redis.Protocol
         private bool _hasCommand;
         private RedisCommand _command; // the command's IDENTITY, for routing and diagnostics; the
                                        // bytes are already written, so this is never used to render
+        private RespRequestBuilderHolder? _holder; // set while taken from a holder, which owns the buffer meanwhile
 
         /// <summary>Compose against a database context.</summary>
         /// <param name="literalLength">Total length of the literal segments; compiler-supplied.</param>
@@ -944,6 +945,7 @@ namespace StackExchange.Redis.Protocol
         public RespRequestFrame Complete()
         {
             if (!_hasCommand) Throw(ref this);
+            if (_holder is { } holder && !holder.Release(_buffer)) ThrowHolderDisposed(ref this);
 
             // the writer's own limit, applied in the writer's terms: it counts arguments WITHOUT the
             // command and adds one for the header, whereas _args already includes it. Checked here rather
@@ -962,6 +964,7 @@ namespace StackExchange.Redis.Protocol
 
             var frame = new RespRequestFrame(_buffer, start, _offset - start, _args, _slot, PackKeyMarks(), _command, _context.Database);
             _buffer = null!; // ownership transferred to the frame
+            _holder = null;
             return frame;
 
             [MethodImpl(MethodImplOptions.NoInlining), DoesNotReturn]
@@ -979,12 +982,75 @@ namespace StackExchange.Redis.Protocol
         /// </remarks>
         internal readonly bool BufferReturned => _buffer is null;
 
+        /// <summary>The current buffer, for tests that follow it through a growth.</summary>
+        internal readonly byte[]? BufferForTests => _buffer;
+
         /// <summary>Return the buffer to the pool, if it has not already been handed to a frame.</summary>
+        /// <remarks>
+        /// A builder taken from a <see cref="RespRequestBuilderHolder"/> hands its buffer back through the holder,
+        /// which owns it meanwhile; if the holder has already been disposed, it has already returned it.
+        /// </remarks>
         public void Dispose()
         {
             var buffer = _buffer;
+            var holder = _holder;
             _buffer = null!;
-            if (buffer is not null) ArrayPool<byte>.Shared.Return(buffer);
+            _holder = null;
+            if (buffer is not null && (holder is null || holder.Release(buffer))) ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        /// <summary>Move this builder's state into <paramref name="holder"/>, leaving this builder empty.</summary>
+        /// <param name="holder">The holder to store into.</param>
+        internal void StoreInto(RespRequestBuilderHolder holder)
+        {
+            if (_buffer is null) throw new InvalidOperationException("There is nothing to store: this builder has already been stored, sent or disposed.");
+            if (_holder is null)
+            {
+                // a fresh builder; the holder must not still be lending one out, or that one would be orphaned
+                if (holder.OwnsAny) throw new InvalidOperationException("This holder already owns a builder: store the one taken from it, or send or dispose that one first.");
+            }
+            else if (!ReferenceEquals(_holder, holder))
+            {
+                throw new InvalidOperationException("This builder was taken from a different holder.");
+            }
+            else if (!holder.Owns(_buffer))
+            {
+                ThrowHolderDisposed(ref this);
+            }
+
+            holder.Hold(_buffer, _context, _offset, _args, _argIndex, _slot, _keyBitmap, _keyCount, _keyOffsetA, _keyOffsetB, _hasCommand, _command);
+            this = default; // a move: the holder owns the buffer now, and the local must not reach it
+        }
+
+        /// <summary>Rebuild a builder from a holder's stored state; the holder keeps ownership of the buffer.</summary>
+        /// <param name="holder">The holder, which has just been checked to hold a builder.</param>
+        /// <param name="buffer">The holder's buffer.</param>
+        internal RespRequestBuilder(RespRequestBuilderHolder holder, byte[] buffer)
+        {
+            _context = holder.Context!;
+            _buffer = buffer;
+            _offset = holder.Offset;
+            _args = holder.Args;
+            _argIndex = holder.ArgIndex;
+            _slot = holder.Slot;
+            _keyBitmap = holder.KeyBitmap;
+            _keyCount = holder.KeyCount;
+            _keyOffsetA = holder.KeyOffsetA;
+            _keyOffsetB = holder.KeyOffsetB;
+            _hasCommand = holder.HasCommand;
+            _command = holder.Command;
+            _holder = holder;
+        }
+
+        /// <summary>
+        /// Refuse to use a builder whose holder was disposed while it was taken: the holder returned the buffer to
+        /// the pool, so this builder's view of it is stale, and must neither be written nor returned again.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining), DoesNotReturn]
+        private static void ThrowHolderDisposed(scoped ref RespRequestBuilder @this)
+        {
+            @this = default; // the holder already returned the buffer; returning it here would be a second return
+            throw new ObjectDisposedException(nameof(RespRequestBuilderHolder), "The holder this builder was taken from has been disposed.");
         }
 
         /// <summary>Refuse to write an argument before the command.</summary>
@@ -1179,10 +1245,16 @@ namespace StackExchange.Redis.Protocol
             [MethodImpl(MethodImplOptions.NoInlining)]
             static void Grow(scoped ref RespRequestBuilder @this, int extra)
             {
+                // taken from a holder: the holder owns the buffer, so it has to learn of the swap - or its Dispose
+                // would return the old one a second time, and leak the new one
+                var holder = @this._holder;
+                if (holder is not null && !holder.Owns(@this._buffer)) ThrowHolderDisposed(ref @this);
+
                 var bigger = ArrayPool<byte>.Shared.Rent(Math.Max(@this._buffer.Length * 2, @this._offset + extra));
                 Buffer.BlockCopy(@this._buffer, 0, bigger, 0, @this._offset);
                 ArrayPool<byte>.Shared.Return(@this._buffer);
                 @this._buffer = bigger;
+                holder?.Regrown(bigger);
             }
         }
     }
