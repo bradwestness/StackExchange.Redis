@@ -53,11 +53,11 @@ revisiting: conditions stay on the shipped `Condition` type, `RespBatch`/`RespTr
   Rejected, with reasons in the commits: per-entry striped refcounts (~150 MB of padded counters),
   pinned-object heap for entries (no better), finalizer-driven slab recycling (interior pointers outlive
   the wrapper; finalizable objects are mid-life by construction).
-- **CancellationToken dropped before `SendAsync`:** `Geospatial.SearchAsync` takes a token, but `SearchCore`
-  sends with `default` (`Geospatial.Methods.cs`). #3356 fixed the same pattern in `RangeByScoreCore` and
-  `CombineCore`, and f0a25480 in `Scripts.EvaluateAsync`. A sweep for `SendAsync(..., default)` also finds
-  `Bitmaps.Methods.cs`, `Keys.Sort.cs`, `VectorSets.Methods.cs` and `RespContext.cs`: check each for a caller
-  token in scope.
+- **Connection-path code that ignores its token:** `RespHandshake.PerformAsync`,
+  `RespConnectionManager.SubscribeToConfigurationChannelAsync` and `RespEndpointExecutor.PrepareRunAsync`
+  each take a `CancellationToken` and never use it (found by the #3425 sweep, which fixed the group
+  methods). Here the token governs connect timeouts rather than a caller's cancel, so take it together
+  with the SYN-SENT item below, not as a mechanical forward.
 - **Test-coverage debts:** eight regression pins (born from production incidents) that died with the old core
   and were not re-pinned end-to-end — #2919 teardown misroute, #3282 mid-batch fault injection, cluster
   tie-breaker probe suppression, and five more. (`RequestBufferPool` accounting over live traffic was the
@@ -89,12 +89,17 @@ revisiting: conditions stay on the shipped `Condition` type, `RespBatch`/`RespTr
 
 ### Watch (flakes, not yet reproducible)
 
+- **`ClusterTopologyUnitTests.ShardHeldByAddressMovesToItsAnnouncedHostname`** — once, Ubuntu, PR #3425
+  (2026-12-04), which does not touch topology: the old address `127.0.0.1:6380` was still listed beside the
+  announced hostname. 5 of 5 clean locally. Looks like the test reading the node list before the move has
+  settled; the test came with #3359.
 - **`ExceptionFactoryTests.NoConnectionException`** (abortOnConnect: False, connCount: 12, RESP2) — once,
   Ubuntu push run of 079192e0 (2026-12-04), a commit that does not touch that path; green on every run
   either side. Same class as the `ServerTakesPrecendenceOverSnapshot` overwrite fixed in #3360, so check
   for a sibling race first if it recurs.
-- **"Nothing inbound" timeouts in `RespCacheChurnTests`** — 2026-10-09, 2026-10-10 (Ubuntu) and 2026-10-12
-  (Windows net10.0), purely async tests, clean locally over 25 class runs + 5 full suites. If it recurs,
+- **"Nothing inbound" timeouts in `RespCacheChurnTests`** — 2026-10-09, 2026-10-10 (Ubuntu), 2026-10-12
+  (Windows net10.0), and again 2026-12-04 (Ubuntu, PR #3424, a docs-only change: `ChurnDoesNotDisableTheCache`
+  benchmark/16 callers, a SET timing out with 16 sent and 1 KiB inbound), purely async tests, clean locally over 25 class runs + 5 full suites. If it recurs,
   take a dump mid-stall (the 2026-10-09 inline-completion stall was found that way) rather than retrying.
 - **`BacklogTests.TotalOutstandingIncludesBacklogQueue`** — intermittent and pre-existing (bisect put an
   unrelated commit at the same failure rate as the head). First suspect: the pings completing or faulting
@@ -180,6 +185,10 @@ revisiting: conditions stay on the shipped `Condition` type, `RespBatch`/`RespTr
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-04: #3425** — group methods forward their `CancellationToken` through every private core:
+  geo search/search-and-store, `Bitmaps.FieldAsync`, `Keys.SortAsync`/`SortAndStoreAsync`,
+  `VectorSets.SimilaritySearchAsync`, and the list push and multi-key pop methods all dropped it. Pinned by
+  `CancellationForwardingTests`. The connection-path leftovers are under Pending.
 - **2026-12-04: ledger refresh.** Closed since 2026-11-17 and removed above: the Windows-red
   `ServerTakesPrecendenceOverSnapshot` (#3360: a declined dial no longer overwrites the endpoint's last
   fault), the #3333 drift (#3359), the #3353 port (#3407), and the `RequestBufferPool` coverage debt
@@ -221,4 +230,4 @@ Newest first; closed entries are deleted (this file's git history holds them).
 - `v4` branched 2026-10-06 from `marc/v4-core-operation`; packages compute as `4.0.N-alpha` (latest
   4.0.165-alpha, 2026-11-13), assembly version `4.0.0.0`. `main` drift: none (the 3.5.0 absorption covered
   through #3396; the rev-list count overstates since the squashed intent-ports). CI at the branch head
-  1dbae68c: green on Ubuntu and Windows.
+  75992dad (#3425): green on Ubuntu and Windows, after one re-run of a flake (see Watch).
