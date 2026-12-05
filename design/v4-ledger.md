@@ -73,10 +73,6 @@ Closed since the last update:
   across `src/` and `docs/` (44 more in `design/`, `notes/` and `tests/`) still say "the new core" / "old
   core" where there is now one. A wording pass to
   "the connection manager" (or just "the core") — noisy, so its own commit.
-- **`MaintenanceOptInServerTests.SequenceIdsAdvanceAndCanBeRepeated` fails when its class runs alone** (5 of
-  5; usually passes in the full suite): `SendShardNotification` reaches 0 connections where 1 opted in — the
-  opt-in has not landed at the fake server when the notification is sent. A test-ordering dependence; look
-  at what `OptInAsync` awaits.
 - **`CancellationTests.WithCancellation_CancelledToken_ThrowsOperationCanceledException`** — a race in the
   test itself: `Task.WaitAsync(token)` returns an already-completed task as-is, and with inline sends a
   loopback SET can complete before `WaitAsync` looks. It should cancel through the API's own token.
@@ -187,6 +183,11 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-05: `MaintenanceOptInServerTests.SequenceIdsAdvanceAndCanBeRepeated` fixed; it was not ordering.**
+  The class connected under the suite's default protocol (RESP2) and then sent push frames, which a RESP2
+  connection reads as an unsolicited reply ("A reply arrived with no operation pending") and drops; the replay
+  then reached nobody. net481 lost that race every time, net10 usually won it. The three sending tests now
+  connect RESP3 with the client's own opt-in off, and the replay waits a round trip so the race cannot hide it.
 - **2026-12-05: a renamed `MULTI`/`EXEC`/`UNWATCH` is honoured.** They were pre-built frames that ignored the command
   map (left open by the Twemproxy entry below); `CommandMap.GetTransactionFrame` now builds them once per map, and a
   map that disables `UNWATCH` skips it. Pinned in `RespTransactionTests`.

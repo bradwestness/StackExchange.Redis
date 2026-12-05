@@ -15,6 +15,19 @@ public class MaintenanceOptInServerTests(ITestOutputHelper log)
 {
     private static InProcessTestServer CreateServer(ITestOutputHelper log) => new(log);
 
+    /// <summary>
+    /// For the tests that send notifications: a push frame is RESP3, and a RESP2 connection that receives one
+    /// reads it as a reply nobody asked for and drops the connection - after which a second send reaches nobody.
+    /// The client's own opt-in is off, since these tests drive the command themselves.
+    /// </summary>
+    private static Task<ConnectionMultiplexer> ConnectResp3Async(InProcessTestServer server)
+    {
+        var config = server.GetClientConfig(defaultOnly: true);
+        config.Protocol = RedisProtocol.Resp3;
+        config.MaintenanceNotifications = MaintenanceNotificationMode.Disabled;
+        return ConnectionMultiplexer.ConnectAsync(config);
+    }
+
     private static async Task<RedisResult> OptInAsync(IConnectionMultiplexer conn, InProcessTestServer server, params object[] args)
         => await conn.GetServer(server.DefaultEndPoint).ExecuteAsync("client", args.Prepend("maint_notifications").ToArray());
 
@@ -99,8 +112,8 @@ public class MaintenanceOptInServerTests(ITestOutputHelper log)
         // a real server sends to the connections that asked; sending to everything would let a client pass a
         // test it should fail, by receiving notifications it never subscribed to
         using var server = CreateServer(log);
-        await using var optedIn = await server.ConnectAsync(defaultOnly: true);
-        await using var notOptedIn = await server.ConnectAsync(defaultOnly: true);
+        await using var optedIn = await ConnectResp3Async(server);
+        await using var notOptedIn = await ConnectResp3Async(server);
 
         await OptInAsync(optedIn, server, "on", "moving-endpoint-type", "external-fqdn");
         var subscribed = OptedIn(server).Count();
@@ -117,14 +130,17 @@ public class MaintenanceOptInServerTests(ITestOutputHelper log)
         // the contract never defines these, so a client's use of them is its own invention - which means being
         // able to repeat one deliberately is part of what the fake owes us
         using var server = CreateServer(log);
-        await using var conn = await server.ConnectAsync(defaultOnly: true);
+        await using var conn = await ConnectResp3Async(server);
         await OptInAsync(conn, server, "on");
 
         var first = server.NextMaintenanceSequenceId;
         Assert.Equal(1, server.SendShardNotification(null, MaintenanceNotificationKind.Migrating, 5));
         Assert.Equal(first + 1, server.NextMaintenanceSequenceId);
 
-        // and an explicit id does not advance the counter, so a replay stays a replay
+        // and an explicit id does not advance the counter, so a replay stays a replay. Sent after a round trip, so
+        // the client has certainly read the first frame: under RESP2 that frame dropped the connection, and this
+        // send only passed when it won the race to the not-yet-closed socket
+        await conn.GetDatabase().PingAsync();
         Assert.Equal(1, server.SendShardNotification(null, MaintenanceNotificationKind.Migrating, 5, sequenceId: first));
         Assert.Equal(first + 1, server.NextMaintenanceSequenceId);
     }
@@ -137,7 +153,7 @@ public class MaintenanceOptInServerTests(ITestOutputHelper log)
         // ClientCount, which is read at a different instant - under RESP2 the subscription connection can
         // register in between, so comparing totals is a race rather than a property
         using var server = CreateServer(log);
-        await using var conn = await server.ConnectAsync(defaultOnly: true);
+        await using var conn = await ConnectResp3Async(server);
 
         var gated = server.SendShardNotification(null, MaintenanceNotificationKind.Migrating, timeSeconds: 5);
         var ungated = server.SendRawPush(null, "NOT_A_REAL_KIND", "nonsense");
