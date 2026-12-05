@@ -283,6 +283,17 @@ With `Proxy.Twemproxy` the client works within what twemproxy supports, and refu
 - a multi-key command whose keys hash to different slots throws `RedisCommandException`, as for cluster; use [hash tags](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/#hash-tags) (`{user:1}:a`, `{user:1}:b`) to keep related keys together;
 - `CommandMap.Twemproxy` lists the commands twemproxy supports (as of twemproxy 0.5.0); any other command, including anything newer such as streams, vector sets or hash-field expiration, throws `RedisCommandException`.
 
+If you run a twemproxy fork, or a later version, that supports more commands, supply your own `CommandMap` instead. `CommandMap.Create` takes the set of commands that should be available, so start from the commands your proxy accepts:
+
+```csharp
+var options = new ConfigurationOptions
+{
+    EndPoints = { "my-server" },
+    Proxy = Proxy.Twemproxy,
+    CommandMap = CommandMap.Create(new HashSet<string> { "GET", "SET", "XADD", /* ... */ }, available: true),
+};
+```
+
 ##envoyproxy
 ---
 
