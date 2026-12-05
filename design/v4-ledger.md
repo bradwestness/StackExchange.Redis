@@ -55,11 +55,11 @@ Closed since the last update:
   Rejected, with reasons in the commits: per-entry striped refcounts (~150 MB of padded counters),
   pinned-object heap for entries (no better), finalizer-driven slab recycling (interior pointers outlive
   the wrapper; finalizable objects are mid-life by construction).
-- **Test-coverage debts:** seven regression pins (born from production incidents) that died with the old core
+- **Test-coverage debts:** six regression pins (born from production incidents) that died with the old core
   and were not re-pinned end-to-end — #2919 teardown misroute, #3282 mid-batch fault injection, cluster
-  tie-breaker probe suppression, and four more. (`RequestBufferPool` accounting over live traffic was one;
+  tie-breaker probe suppression, and three more. (`RequestBufferPool` accounting over live traffic was one;
   #3416 pinned it with `RequestBufferPoolTests`. Per-subcommand retry categories were another, re-pinned
-  2026-12-05.) Behaviour
+  2026-12-05, as was "ordinary closure never raises `InternalError`".) Behaviour
   is believed fine; each is a candidate ticket. The list with detail: `notes/v3-v4-behaviour-audit.md`.
 - **Two-core leftovers:**
   - `Subscription._subscribed` / `IsSubscribed` / `AnySubscribed` now mean only "something subscribed
@@ -77,6 +77,11 @@ Closed since the last update:
 
 ### Watch (flakes, not yet reproducible)
 
+- **`ClusterFailoverRolesUnitTests.LosingAnEstablishedConnectionPromptsATopologyRefresh`** — once, Windows,
+  PR #3441 (2026-12-05), which is test-only and elsewhere: `RedisCommandException: Command cannot be issued
+  to a replica: SET` at line 159, i.e. the SET was routed while the node was still believed a replica.
+- **`FailedSubscribeUnitTests.DeclinedSubscribeIsRetried`** (RESP3) — once, Windows, on the re-run of the
+  same PR (2026-12-05): `Assert.NotNull` at line 91; green on the next re-run.
 - **`ClusterTopologyUnitTests.ShardHeldByAddressMovesToItsAnnouncedHostname`** — once, Ubuntu, PR #3425
   (2026-12-04), which does not touch topology: the old address `127.0.0.1:6380` was still listed beside the
   announced hostname. 5 of 5 clean locally. Looks like the test reading the node list before the move has
@@ -181,6 +186,12 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-05: background connection work no longer reports ordinary closures as `InternalError`.** Five
+  fire-and-forget catch-alls in `RespConnectionManager` (the subscription and interactive re-dials, the
+  connect loop, the configuration-channel subscribes) announced a refused or killed connection as an
+  internal library fault, on top of the ordinary reporting (last fault, log, retry). Connection, timeout,
+  cancellation and dispose-time faults are now skipped there; anything else (`NOPERM`, a real bug) is still
+  raised. Pinned by `OrdinaryClosureTests`, which re-pins audit debt 6.
 - **2026-12-05: a close racing a send no longer orphans the request.** `RespConnection` senders check closed
   before taking the write lock, and `Close` (which does not take it) drains `_pending`: a request staged after
   the drain sat in a dead connection's queue, never answered or failed, and invisible to the heartbeat (which

@@ -1376,7 +1376,7 @@ namespace StackExchange.Redis
                     {
                         // best efforts: a subscription that cannot be re-established must not fail the dial,
                         // or nothing on this connection works either
-                        _multiplexer.OnInternalError(ex);
+                        ReportUnlessOrdinaryClosure(ex);
                     }
                     finally
                     {
@@ -1459,6 +1459,41 @@ namespace StackExchange.Redis
             DialSubscriptionSocket(endpoint, holdPublishes: false);
         }
 
+        /// <summary>
+        /// Raise <c>InternalError</c> for a fault in background connection work - unless the fault is just a connection
+        /// closing, or failing to open, which is ordinary.
+        /// </summary>
+        /// <param name="fault">What the background work threw.</param>
+        /// <param name="endpoint">The endpoint it concerned, if any.</param>
+        /// <remarks>
+        /// <para>
+        /// The dials and the configuration-channel subscribes run fire-and-forget, so their catch has nobody to throw
+        /// to. A connection that is killed, refused, timed out or disposed while they run is not a library fault, and
+        /// is already told the ordinary way: a failed dial is recorded as the endpoint's last fault, logged, and
+        /// retried; a lost connection raises <c>ConnectionFailed</c>. Announcing it again through
+        /// <c>InternalError</c> - which reads as a client bug - is what #3167 was, on the v3 write path.
+        /// </para>
+        /// <para>
+        /// Anything else still is reported: a server refusing the configuration channel (<c>NOPERM</c>, say) fails the
+        /// same way every time, and a genuine bug must not be swallowed.
+        /// </para>
+        /// </remarks>
+        private void ReportUnlessOrdinaryClosure(Exception fault, EndPoint? endpoint = null)
+        {
+            if (!IsOrdinaryClosure(fault)) _multiplexer.OnInternalError(fault, endpoint);
+        }
+
+        private bool IsOrdinaryClosure(Exception? fault)
+        {
+            while (fault is AggregateException { InnerExceptions.Count: 1 } aggregate) fault = aggregate.InnerExceptions[0];
+            return fault switch
+            {
+                RedisConnectionException or RedisTimeoutException or TimeoutException or OperationCanceledException => true,
+                ObjectDisposedException => _multiplexer.IsDisposed, // a dispose racing the work, not a use-after-dispose bug
+                _ => false,
+            };
+        }
+
         /// <summary>Start this endpoint's ordinary connection, without waiting for it.</summary>
         /// <param name="endpoint">The endpoint to dial.</param>
         /// <remarks>
@@ -1478,7 +1513,7 @@ namespace StackExchange.Redis
                     }
                     catch (Exception ex)
                     {
-                        dial.Core._multiplexer.OnInternalError(ex, dial.Endpoint);
+                        dial.Core.ReportUnlessOrdinaryClosure(ex, dial.Endpoint);
                     }
                 },
                 new SubscriptionDial(this, endpoint, holdPublishes: false));
@@ -1535,7 +1570,7 @@ namespace StackExchange.Redis
                     }
                     catch (Exception ex)
                     {
-                        core._multiplexer.OnInternalError(ex, ep);
+                        core.ReportUnlessOrdinaryClosure(ex, ep);
                     }
                     finally
                     {
@@ -1646,7 +1681,7 @@ namespace StackExchange.Redis
             {
                 // best efforts: a server that refuses SUBSCRIBE still serves commands, and failing the
                 // dial over a broadcast nobody may ever send would be a worse trade
-                _multiplexer.OnInternalError(ex);
+                ReportUnlessOrdinaryClosure(ex);
             }
         }
 
@@ -1977,7 +2012,7 @@ namespace StackExchange.Redis
                 {
                     // an endpoint that will not come up is ordinary; the next one is tried, and if none
                     // does the caller is told rather than thrown at
-                    _multiplexer.OnInternalError(ex, endpoint);
+                    ReportUnlessOrdinaryClosure(ex, endpoint);
                 }
 
                 if (cancellationToken.IsCancellationRequested) break;

@@ -202,8 +202,12 @@ end-to-end. Each is a candidate ticket, not a known bug:
    caught and fixed in-branch by a strengthened test — this is exactly the class of regression to pin.
 5. **Caller-array aliasing across deferred batch `ExecuteResp` calls** — guaranteed by construction
    (arguments render to bytes at call time), near-covered, no exact end-to-end twin.
-6. **"Ordinary closure never raises `InternalError`"** (Issue3167): the failing path is gone, but the
-   contract on the still-public event is unpinned.
+6. **Paid** (`OrdinaryClosureTests`: refused re-dials, deterministically, and callers plus a subscription racing
+   server-side kills, client-side simulated failures and disposal). Re-pinning it found two bugs, both fixed:
+   background connection work raising `InternalError` for ordinary connection failures, and a close racing a
+   send orphaning the request (#3442).
+   **"Ordinary closure never raises `InternalError`"** (Issue3167): the failing path is gone, but the
+   contract on the still-public event was unpinned.
 7. **Paid** (`CommandRetryCategoryUnitTests.ServerSubCommands_AreCategorizedBySubCommand`, which now asserts
    v3's full set again through the server groups, which the legacy `IServer` methods also use).
    **Per-subcommand retry categories** (MEMORY PURGE, SLOWLOG GET, CONFIG GET): overrides verified
