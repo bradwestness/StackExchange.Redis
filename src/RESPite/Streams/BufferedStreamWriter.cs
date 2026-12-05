@@ -114,6 +114,9 @@ internal abstract class BufferedStreamWriter(Stream target, CancellationToken ca
     [Conditional("DEBUG")]
     public virtual void DebugSetLog(Action<string> log) { }
 
+    /// <summary>The writer's state, for a stall report; not for decisions.</summary>
+    internal virtual string DescribeForDiagnostics() => GetType().Name;
+
     public abstract void Flush();
 
     /// <summary>Flush, sending on the calling thread when the writer is idle; see <c>InlineSends</c>.</summary>
@@ -353,6 +356,25 @@ internal abstract class CycleBufferStreamWriter : BufferedStreamWriter, ICycleBu
     }
 
     internal StateFlags State => _stateFlags;
+
+    /// <inheritdoc/>
+    internal override string DescribeForDiagnostics()
+    {
+        bool lockTaken = false;
+        try
+        {
+            TakeLock(ref lockTaken);
+            return $"writer={_stateFlags}, committed={_buffer.GetCommittedLength()}";
+        }
+        catch (TimeoutException)
+        {
+            return $"writer={_stateFlags}, committed=? (writer lock held)"; // itself an answer
+        }
+        finally
+        {
+            ReleaseLock(ref lockTaken);
+        }
+    }
     protected void RemoveStateFlagInsideLock(StateFlags flags)
     {
         Debug.Assert(Monitor.IsEntered(this), $"{nameof(RemoveStateFlagInsideLock)} must be called while holding the writer lock.");

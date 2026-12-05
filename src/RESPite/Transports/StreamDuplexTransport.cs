@@ -39,6 +39,22 @@ internal sealed class StreamDuplexTransport : DuplexTransport
     private readonly bool _inlineSends;
     private int _disposed;
 
+    // the split reader's state, for a stall report (DescribeForDiagnostics); written once per buffer, never read by the loop
+    private volatile int _readQueued = -1, _readFillerReading, _readParserParked;
+
+    /// <summary>
+    /// Where each half of this transport is, for a stall report: the writer's flags and unsent bytes, and for the split
+    /// reader whether the filler is in a socket read, whether the parser is parked, and how many filled buffers wait.
+    /// </summary>
+    /// <remarks>
+    /// <b>A timeout's byte counts cannot say which half stopped</b>: bytes are counted as sent when they are staged,
+    /// and as received when the parser hands them on, so a lost flush and a lost read wake-up look identical from
+    /// outside. Compared with the server's own per-client counters, this can.
+    /// </remarks>
+    internal string DescribeForDiagnostics()
+        => $"{_writer.DescribeForDiagnostics()}; reader: "
+            + (_readQueued < 0 ? "single loop" : $"queued={_readQueued}, fillerReading={_readFillerReading != 0}, parserParked={_readParserParked != 0}");
+
     /// <summary>Create a transport over a stream, which it takes ownership of.</summary>
     /// <param name="stream">The stream; disposed with this transport.</param>
     /// <param name="mode">How the outbound half should write.</param>
@@ -220,6 +236,7 @@ internal sealed class StreamDuplexTransport : DuplexTransport
         var free = new Stack<byte[]>(FillDepth);
         var filled = new Queue<Fill>(FillDepth);
         var sync = new object();
+        _readQueued = 0; // the split reader, rather than the single loop
         var hasFilled = new SingleWaiterSemaphore(0); // the parser waits on this, and the filler's final wake
         var hasFree = new SingleWaiterSemaphore(FillDepth); // the filler waits on this
 
@@ -255,18 +272,24 @@ internal sealed class StreamDuplexTransport : DuplexTransport
                     byte[] buffer;
                     lock (sync) buffer = free.Pop();
 
+                    _readFillerReading = 1;
 #if NET6_0_OR_GREATER
                     var read = await _stream.ReadAsync(buffer.AsMemory(), stop).ConfigureAwait(false);
 #else
                     var read = await _stream.ReadAsync(buffer, 0, buffer.Length, stop).ConfigureAwait(false);
 #endif
+                    _readFillerReading = 0;
                     if (read <= 0)
                     {
                         lock (sync) free.Push(buffer);
                         break; // orderly close
                     }
 
-                    lock (sync) filled.Enqueue(new Fill(buffer, read));
+                    lock (sync)
+                    {
+                        filled.Enqueue(new Fill(buffer, read));
+                        _readQueued = filled.Count;
+                    }
                     hasFilled.Release();
                 }
             }
@@ -315,7 +338,10 @@ internal sealed class StreamDuplexTransport : DuplexTransport
                     }
 
                     // false only at shutdown, which is what the cancelled wait used to throw for, and handled the same way
-                    if (!await hasFilled.WaitAsync().ConfigureAwait(false)) throw new OperationCanceledException();
+                    _readParserParked = 1;
+                    var woken = await hasFilled.WaitAsync().ConfigureAwait(false);
+                    _readParserParked = 0;
+                    if (!woken) throw new OperationCanceledException();
 
                     // a SHORT wait that the spin merely missed would have been caught by a full one, so spin in full;
                     // a long one - the caller is busy between requests - is cheaper parked, so spin less next time
@@ -335,6 +361,7 @@ internal sealed class StreamDuplexTransport : DuplexTransport
                     }
 
                     next = filled.Dequeue();
+                    _readQueued = filled.Count;
                 }
 
                 try

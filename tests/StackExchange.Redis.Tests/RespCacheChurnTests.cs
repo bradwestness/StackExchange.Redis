@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using StackExchange.Redis.Caching;
 using Xunit;
@@ -36,6 +37,7 @@ public class RespCacheChurnTests(ITestOutputHelper output) : TestBase(output)
             Protocol = RedisProtocol.Resp3,
             ClientCache = options,
             AllowAdmin = true,
+            ClientName = "churn-" + Guid.NewGuid().ToString("N"), // so the stall watchdog can find this connection in CLIENT LIST
         };
 
         ConnectionMultiplexer muxer;
@@ -114,6 +116,9 @@ public class RespCacheChurnTests(ITestOutputHelper output) : TestBase(output)
         var storedBefore = cache.Stored;
         var commandsBefore = await CommandsAsync();
         var reads = 0L;
+        var progress = 0L;
+        using var stop = new CancellationTokenSource();
+        var watchdog = StallWatchdogAsync(muxer, server, () => Interlocked.Read(ref progress), stop.Token);
 
         await Task.WhenAll(Enumerable.Range(0, Callers).Select(caller => Task.Run(async () =>
         {
@@ -131,11 +136,15 @@ public class RespCacheChurnTests(ITestOutputHelper output) : TestBase(output)
                 else
                 {
                     await db.GetAsync(key);
-                    System.Threading.Interlocked.Increment(ref reads);
+                    Interlocked.Increment(ref reads);
                 }
+
+                Interlocked.Increment(ref progress);
             }
         })));
 
+        stop.Cancel();
+        await watchdog;
         var fills = cache.Stored - storedBefore;
         var writes = (long)Callers * PerCaller / 10;
         // Every write must reach the server; only reads can be served locally. Anything above the
@@ -155,5 +164,75 @@ public class RespCacheChurnTests(ITestOutputHelper output) : TestBase(output)
         // Deliberately far below the ~89% the arithmetic predicts: this is asserting that the cache
         // does something at all under write traffic, not that it is optimal.
         Assert.True(hits > reads / 4, $"cache served {100.0 * hits / reads:F1}% of {reads} reads under churn");
+    }
+
+    /// <summary>
+    /// If the callers stop making progress, say where the connection stopped - before the 5s timeout ends the test
+    /// and takes the evidence with it.
+    /// </summary>
+    /// <remarks>
+    /// The "nothing inbound" stall this class has shown on CI (one case in roughly ten runs, never locally, not in
+    /// thousands of looped runs on Linux) times out with every caller waiting and the timed-out SET at the head of
+    /// the queue. Byte counts alone cannot say which half stopped: the client counts bytes as sent when it stages
+    /// them and as received when the parser hands them on. So this reports both sides' counters - the client's, and
+    /// the server's own for this connection (<c>tot-net-in</c>/<c>tot-net-out</c>, <c>qbuf</c>, <c>cmd</c>) - twice,
+    /// a second apart. Server received less than the client staged: the write half. Server sent more than the
+    /// client parsed: the read half. Both agree and the server is busy: not this library.
+    /// </remarks>
+    private async Task StallWatchdogAsync(ConnectionMultiplexer muxer, IServer admin, Func<long> progress, CancellationToken stop)
+    {
+        try
+        {
+            long last = -1;
+            var since = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                await Task.Delay(100, stop);
+                var now = progress();
+                if (now != last)
+                {
+                    last = now;
+                    since.Restart();
+                    continue;
+                }
+
+                if (since.ElapsedMilliseconds < 2500) continue;
+
+                Log($"STALL: no progress for {since.ElapsedMilliseconds}ms at {now} operations");
+                for (var sample = 0; sample < 2; sample++)
+                {
+                    var endpoint = muxer.GetEndPoints()[0];
+                    var connection = muxer.Connections.InteractiveEndpoint(endpoint).ConnectionForDiagnostics;
+                    if (connection is null)
+                    {
+                        Log("  client: no connection");
+                    }
+                    else
+                    {
+                        var transport = connection.Transport is RESPite.Transports.StreamDuplexTransport stream
+                            ? stream.DescribeForDiagnostics() : connection.Transport.GetType().Name;
+                        Log($"  client: sent={connection.BytesSent} received={connection.BytesReceived} pending={connection.PendingCount} closed={connection.IsClosed}; {transport}");
+                    }
+
+                    var clientName = muxer.ClientName;
+                    foreach (var client in await admin.ClientListAsync())
+                    {
+                        if (client.Name == clientName) Log($"  server: {client.Raw}");
+                    }
+
+                    if (sample == 0) await Task.Delay(1000, stop);
+                }
+
+                return; // once is enough; the test's own timeout reports the rest
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // finished without stalling
+        }
+        catch (Exception ex)
+        {
+            Log($"stall watchdog failed: {ex.Message}"); // diagnostics must never fail the test themselves
+        }
     }
 }

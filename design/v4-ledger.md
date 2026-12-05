@@ -6,7 +6,7 @@ item closes, delete it here and let the commit message hold the story. History a
 entries live in this file's git history. Behaviour differences v3 → v4 that belong in release notes are
 catalogued in `notes/v3-v4-behaviour-audit.md`.
 
-Last updated: 2026-12-05.
+Last updated: 2026-12-05 (later).
 
 ## Decisions waiting on Marc
 
@@ -105,8 +105,13 @@ Closed since the last update:
 - **"Nothing inbound" timeouts in `RespCacheChurnTests`** — 2026-10-09, 2026-10-10 (Ubuntu), 2026-10-12
   (Windows net10.0), and again 2026-12-04 (Ubuntu, PR #3424, a docs-only change: `ChurnDoesNotDisableTheCache`
   benchmark/16 callers, a SET timing out with 16 sent and 1 KiB inbound), and 2026-12-05 (Ubuntu, PR #3431, also
-  docs-only: the same case, 16 sent, 10 KiB inbound), purely async tests, clean locally over 25 class runs + 5 full suites. If it recurs,
-  take a dump mid-stall (the 2026-10-09 inline-completion stall was found that way) rather than retrying.
+  docs-only: the same case, 16 sent, 10 KiB inbound). Not reproducible: 400 looped runs of the case on Windows
+  and 2000 on Linux (4 CPUs, as CI) were clean. **The test now diagnoses itself**: a watchdog logs, after 2.5s
+  without progress, the client's byte counters and transport state beside the server's `CLIENT LIST` line for
+  the connection. Client staged more than the server's `tot-net-in` = the write half; server's `tot-net-out`
+  more than the client received = the read half; both agree with the server on `cmd=set` = server-side (an
+  induced `CLIENT PAUSE WRITE` reproduces the exact CI shape and reads that way). Read the next CI failure's
+  log before anything else.
 - **`BacklogTests.TotalOutstandingIncludesBacklogQueue`** — intermittent and pre-existing (bisect put an
   unrelated commit at the same failure rate as the head). First suspect: the pings completing or faulting
   before the counters are read.
