@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -103,6 +103,7 @@ public class TwemproxyTests(ITestOutputHelper output) : TestBase(output)
         Assert.Throws<RedisCommandException>(() => db.CreateTransaction());
         await Assert.ThrowsAsync<RedisCommandException>(() => db.ExecuteAsync("INFO"));
         await Assert.ThrowsAsync<RedisCommandException>(() => db.KeyRandomAsync());
+        await Assert.ThrowsAsync<RedisCommandException>(() => db.StreamAddAsync(Me(), "f", "v")); // newer than twemproxy
 
         // nothing above reached twemproxy, which would have closed the connection
         string key = Me();
@@ -158,4 +159,24 @@ public class TwemproxyTests(ITestOutputHelper output) : TestBase(output)
         Assert.True(conn.IsConnected);
         await conn.GetDatabase().PingAsync();
     }
+
+    [Theory]
+    [InlineData("GET", true)]
+    [InlineData("MGET", true)]
+    [InlineData("HSET", true)]
+    [InlineData("ZUNIONSTORE", true)]
+    [InlineData("EVALSHA", true)]
+    [InlineData("PING", true)]
+    [InlineData("MULTI", false)]
+    [InlineData("SELECT", false)]
+    [InlineData("MOVE", false)]
+    [InlineData("INFO", false)]
+    [InlineData("ROLE", false)] // asked for by role discovery, which checks the map first
+    [InlineData("HELLO", false)]
+    [InlineData("SCAN", false)]
+    [InlineData("XADD", false)] // newer than twemproxy: refused by default, not by being listed
+    [InlineData("VADD", false)]
+    [InlineData("HEXPIRE", false)]
+    public void CommandMapIsAnIncludeList(string command, bool available) // RedisCommand is internal
+        => Assert.Equal(available, CommandMap.Twemproxy.IsAvailable((RedisCommand)Enum.Parse(typeof(RedisCommand), command)));
 }

@@ -281,7 +281,7 @@ With `Proxy.Twemproxy` the client works within what twemproxy supports, and refu
 - only database 0 is available; `GetDatabase(n)` for any other `n` throws `NotSupportedException`, as do `GetSubscriber()` (pub/sub) and `GetServer(...)` (the server API);
 - transactions are not available: `CreateTransaction()` throws `RedisCommandException`; batches work;
 - a multi-key command whose keys hash to different slots throws `RedisCommandException`, as for cluster; use [hash tags](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/#hash-tags) (`{user:1}:a`, `{user:1}:b`) to keep related keys together;
-- commands disabled in `CommandMap.Twemproxy` (`KEYS`, `SCAN`, `RENAME`, the blocking list pops, scripting management, admin commands and others) throw `RedisCommandException`.
+- `CommandMap.Twemproxy` lists the commands twemproxy supports (as of twemproxy 0.5.0); any other command, including anything newer such as streams, vector sets or hash-field expiration, throws `RedisCommandException`.
 
 ##envoyproxy
 ---
