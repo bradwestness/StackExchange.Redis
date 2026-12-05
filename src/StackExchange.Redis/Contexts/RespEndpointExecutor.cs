@@ -2293,7 +2293,7 @@ namespace StackExchange.Redis
         /// On success the <b>caller owns the write slot</b> and must release it; the backlog has been
         /// drained, so writing a run now cannot overtake anything that arrived earlier.
         /// </remarks>
-        internal override async ValueTask<bool> PrepareRunAsync(CancellationToken cancellationToken = default)
+        internal override async ValueTask<bool> PrepareRunAsync()
         {
             var held = false;
             var captured = false;

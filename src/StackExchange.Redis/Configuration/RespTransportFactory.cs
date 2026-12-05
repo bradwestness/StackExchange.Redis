@@ -130,6 +130,15 @@ namespace StackExchange.Redis
             // Not with a tunnel: its hooks are the caller's code, and may do anything to the socket.
             var writeMode = ResolveWriteMode(connectionType, config.WriteMode, ConnectionMultiplexer.DedicatedThreads);
             var blocking = writeMode == BufferedStreamWriter.WriteMode.Sync && tunnel is null && socket is not null;
+
+            // The token is how a timed-out attempt is abandoned, and disposing the socket is the only thing that releases
+            // it: an asynchronous connect that is not watching the token sits in SYN-SENT until the operating system gives
+            // up (about 21s on Windows, minutes on Linux), and a TLS handshake waiting on a silent server waits as long as
+            // the server likes. RunBlocking did this for dedicated-thread connections; the default path did not, so every
+            // blackholed attempt left a socket behind. Spans the connect, the tunnel and TLS; released on success.
+            using var abandon = socket is not null && cancellationToken.CanBeCanceled
+                ? cancellationToken.Register(static s => ((Socket)s!).Dispose(), socket)
+                : default;
             try
             {
                 if (socket is not null)

@@ -152,7 +152,10 @@ namespace StackExchange.Redis
         /// <param name="onAuthSuspect">
         /// Told when the server refused <c>AUTH</c>, which does not fail the handshake; see the catch.
         /// </param>
-        /// <param name="cancellationToken">Cancels the handshake.</param>
+        /// <param name="cancellationToken">
+        /// Abandons the handshake, by closing the connection it runs on (see <see cref="CloseOnCancel"/>); it then throws
+        /// <see cref="OperationCanceledException"/>.
+        /// </param>
         /// <param name="server">
         /// The server this connection reached: what was learned is logged against it, and the round-trip
         /// time is recorded on it. Null to do neither.
@@ -176,6 +179,64 @@ namespace StackExchange.Redis
             CancellationToken cancellationToken = default,
             ServerEndPoint? server = null,
             ConnectionType connectionType = ConnectionType.Interactive)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var abandon = CloseOnCancel(context, cancellationToken);
+            try
+            {
+                return await PerformCoreAsync(
+                    context,
+                    user,
+                    password,
+                    clientName,
+                    database,
+                    preferResp3,
+                    helloAvailable,
+                    topology,
+                    endpoint,
+                    clientCache,
+                    libraryName,
+                    libraryVersion,
+                    onAuthSuspect,
+                    server,
+                    connectionType).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is not OperationCanceledException)
+            {
+                // the closed connection's fault is the mechanism, not the news: what happened is that the attempt was given up on
+                throw new OperationCanceledException("The handshake was abandoned.", ex, cancellationToken);
+            }
+        }
+
+        /// <summary>Honour a token on a connection-establishing path by closing the connection the work is running on.</summary>
+        /// <remarks>
+        /// <b>Closing, not forwarding.</b> The handshake is twenty-odd requests through helpers, and what the token means here
+        /// is "this attempt has been given up on" (a connect timeout, or the executor being disposed) - after which the
+        /// connection is thrown away anyway. Closing it fails every outstanding request at once, which forwarding the token to
+        /// each could only approximate; without it a handshake waiting on a silent server sat out every request's own timeout
+        /// behind an attempt nobody was waiting for. Safe because the connection is not yet published: nothing else uses it.
+        /// </remarks>
+        internal static CancellationTokenRegistration CloseOnCancel(RespDatabaseContext context, CancellationToken cancellationToken)
+            => cancellationToken.CanBeCanceled && context.Raw.Executor?.CurrentConnection is { } connection
+                ? cancellationToken.Register(static c => _ = ((RESPite.Operations.RespConnection)c!).DisposeAsync().AsTask(), connection)
+                : default;
+
+        private static async Task<RespHandshakeResult> PerformCoreAsync(
+            RespDatabaseContext context,
+            string? user,
+            string? password,
+            string? clientName,
+            int database,
+            bool preferResp3,
+            bool helloAvailable,
+            RespTopology? topology,
+            EndPoint? endpoint,
+            Caching.RespClientCache? clientCache,
+            string? libraryName,
+            string? libraryVersion,
+            Action<Exception>? onAuthSuspect,
+            ServerEndPoint? server,
+            ConnectionType connectionType)
         {
             // v3's "Auto-configured (SOURCE) ..." events, by the same ids, each written where the fact
             // is learned and naming the command that taught it - which is what makes them worth reading

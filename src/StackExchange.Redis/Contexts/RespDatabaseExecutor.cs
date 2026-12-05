@@ -187,8 +187,8 @@ namespace StackExchange.Redis
         internal override bool TryResendAsking(RespPayloadOperation operation) => _inner.TryResendAsking(operation);
 
         /// <inheritdoc/>
-        internal override ValueTask<bool> PrepareRunAsync(CancellationToken cancellationToken = default)
-            => _inner.PrepareRunAsync(cancellationToken);
+        internal override ValueTask<bool> PrepareRunAsync()
+            => _inner.PrepareRunAsync();
 
         /// <inheritdoc/>
         internal override void ReleaseWrites() => _inner.ReleaseWrites();

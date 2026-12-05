@@ -1636,6 +1636,8 @@ namespace StackExchange.Redis
             var prefixed = new RespPubSub(
                 context.Raw.AppendChannelPrefix(_multiplexer.RawConfig.ChannelPrefix));
 
+            // the same as the handshake: an abandoned attempt closes its connection rather than wait out the reply
+            using var abandon = RespHandshake.CloseOnCancel(context, cancellationToken);
             try
             {
                 await prefixed.SubscribeAsync(RedisChannel.Literal(channel)).ConfigureAwait(false);

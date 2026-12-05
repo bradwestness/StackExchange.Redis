@@ -56,11 +56,6 @@ Closed since the last update:
   Rejected, with reasons in the commits: per-entry striped refcounts (~150 MB of padded counters),
   pinned-object heap for entries (no better), finalizer-driven slab recycling (interior pointers outlive
   the wrapper; finalizable objects are mid-life by construction).
-- **Connection-path code that ignores its token:** `RespHandshake.PerformAsync`,
-  `RespConnectionManager.SubscribeToConfigurationChannelAsync` and `RespEndpointExecutor.PrepareRunAsync`
-  each take a `CancellationToken` and never use it (found by the #3425 sweep, which fixed the group
-  methods). Here the token governs connect timeouts rather than a caller's cancel, so take it together
-  with the SYN-SENT item below, not as a mechanical forward.
 - **Test-coverage debts:** eight regression pins (born from production incidents) that died with the old core
   and were not re-pinned end-to-end — #2919 teardown misroute, #3282 mid-batch fault injection, cluster
   tie-breaker probe suppression, and five more. (`RequestBufferPool` accounting over live traffic was the
@@ -75,9 +70,6 @@ Closed since the last update:
   timeout for a dropped SYN). Fixing it means de-duplicating a subscription that lands on two nodes — the
   problem main's #3353 addressed, now ported in #3407 (overlapping subscription restores cannot register on
   two servers). Re-measure the wait on top of #3407 before building on it. Not urgent.
-- **An abandoned connect (timeout) keeps its socket in SYN-SENT until the OS gives up** — default mode calls
-  `ConnectAsync` without the token (5 blackholed attempts left 5 sockets; dedicated mode, which connects
-  synchronously with cancellation disposing the socket, leaves none).
 - **Prose still says "the new core".** The rename pass (a1673a96) renamed types and members only; 29 files
   across `src/` and `docs/` (44 more in `design/`, `notes/` and `tests/`) still say "the new core" / "old
   core" where there is now one. A wording pass to
@@ -196,6 +188,11 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-05: abandoned connects let go.** A timed-out attempt in the default (async) mode kept its socket in
+  SYN-SENT until the OS gave up; the connect token now disposes the socket, as the dedicated-thread path did, which
+  also releases a stalled TLS handshake. The handshake and the configuration-channel subscribe honour their token by
+  closing the not-yet-published connection, so a silent server is hung up on at the connect timeout rather than
+  after every request's own. `PrepareRunAsync` lost a token nothing passed. Pinned by `ConnectAbandonTests`.
 - **2026-12-05: `Proxy.Twemproxy` works (D8).** Verified against a real twemproxy: a new `twemproxy` compose
   service (0.5.0, port 7016, in front of 6379), which Ubuntu CI starts with the rest; Windows/WSL skips.
   #3428 restored the two missing v3 behaviours: transactions refused at creation (MULTI/EXEC/DISCARD were

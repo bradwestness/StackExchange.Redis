@@ -362,7 +362,6 @@ namespace StackExchange.Redis
         internal virtual bool CanWriteRuns => false;
 
         /// <summary>Wait until this executor can accept a contiguous run, connecting if it must.</summary>
-        /// <param name="cancellationToken">Cancels the wait.</param>
         /// <returns>Whether a run can now be written.</returns>
         /// <remarks>
         /// <b>Separate from <see cref="TrySendBatch"/> because that one cannot wait.</b> It returns a
@@ -370,8 +369,12 @@ namespace StackExchange.Redis
         /// for a batch that merely arrived early, which is the wrong answer when the honest one is "wait
         /// for the connection, then write the run contiguously". The default is true, for executors that
         /// have nothing to wait for.
+        /// <para>
+        /// <b>Takes no token</b>: nothing that runs a batch or transaction has one to give, and its waits are bounded by
+        /// the connect timeout.
+        /// </para>
         /// </remarks>
-        internal virtual ValueTask<bool> PrepareRunAsync(CancellationToken cancellationToken = default)
+        internal virtual ValueTask<bool> PrepareRunAsync()
             => new(true);
 
         /// <summary>Write a run of operations contiguously, as a batch.</summary>
