@@ -10,13 +10,11 @@ Last updated: 2026-12-05 (later).
 
 ## Decisions waiting on Marc
 
-Each has a default the work proceeds on until answered.
-
-| # | question | default meanwhile |
-|---|---|---|
-| D4 | **Post the v4-port findings to PR #3251?** Drafted (spin-before-park +2.6% on `incr-conc64` in #3251's own reader; read-size hint is a hypothesis; drain-per-wake does not pay). Outward-facing. | not posted |
+None open.
 
 Closed since the last update:
+- **D4** (post the v4-port findings to #3251): posted 2026-12-05
+  (https://github.com/seredis/StackExchange.Redis/pull/3251#issuecomment-7435973477).
 - **D3** (alpha cadence): cut whenever CI is green; what matters is that the GitHub Release is marked
   pre-release (and not latest), since `version.json`'s `-alpha` already covers NuGet. 4.0.196-alpha was cut
   2026-12-04 on cd75f7e0.
@@ -30,7 +28,8 @@ Closed since the last update:
   terms and say how in the merge message. **The drift-check command is now misleading:** #3298 and #3355 were
   intent-ports squash-merged onto v4, so ancestry is not joined and `git rev-list --count v4..origin/main`
   overstates. Measure drift from the newest `main` commit the last port covered: the 3.5.0 absorption
-  (#3403-#3415) covered through e56835e2 (#3396), so **true drift right now is zero**. The final landing on
+  (#3403-#3415) covered through e56835e2 (#3396), and since then #3429 (50c59fc7, SslHost) was cherry-picked
+  and #3433 (826b8431, twemproxy) was itself a backport of #3428/#3430, so **true drift right now is zero**. The final landing on
   `main` must be a real merge, never a squash.
 - **Cache performance — ideas still to explore** (the design as built, with reasons and rejections:
   `design/client-side-cache.md`; tools: `CacheHitSendBenchmarks` with `--inProcess`, `cache-scaling`,
@@ -249,5 +248,5 @@ Newest first; closed entries are deleted (this file's git history holds them).
   Mechanism and tests: `design/command-flow.md`, `RespSequenceCheckTests`, `HighIntegrityWireTests`.
 - `v4` branched 2026-10-06 from `marc/v4-core-operation`; packages compute as `4.0.N-alpha` (latest
   4.0.196-alpha, 2026-12-04), assembly version `4.0.0.0`. `main` drift: none (the 3.5.0 absorption covered
-  through #3396; the rev-list count overstates since the squashed intent-ports). CI at the branch head
+  through #3396, then #3429 and #3433; the rev-list count overstates since the squashed intent-ports). CI at the branch head
   75992dad (#3425): green on Ubuntu and Windows, after one re-run of a flake (see Watch).
