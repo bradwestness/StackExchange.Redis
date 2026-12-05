@@ -6,7 +6,7 @@ item closes, delete it here and let the commit message hold the story. History a
 entries live in this file's git history. Behaviour differences v3 → v4 that belong in release notes are
 catalogued in `notes/v3-v4-behaviour-audit.md`.
 
-Last updated: 2026-12-04 (later).
+Last updated: 2026-12-05.
 
 ## Decisions waiting on Marc
 
@@ -20,7 +20,7 @@ Closed since the last update:
 - **D3** (alpha cadence): cut whenever CI is green; what matters is that the GitHub Release is marked
   pre-release (and not latest), since `version.json`'s `-alpha` already covers NuGet. 4.0.196-alpha was cut
   2026-12-04 on cd75f7e0.
-- **D8** (`Proxy.Twemproxy`): not optional. Proxy support has to work in 4.0; it is now under Pending.
+- **D8** (`Proxy.Twemproxy`): not optional. Proxy support has to work in 4.0; done, see Status.
 - Earlier: **D5** — SER014 batch/transaction shipped as-is (2ca83a9d) and has not needed revisiting:
   conditions stay on the shipped `Condition` type, `RespBatch`/`RespTransaction` stay structs.
 
@@ -66,11 +66,6 @@ Closed since the last update:
   tie-breaker probe suppression, and five more. (`RequestBufferPool` accounting over live traffic was the
   ninth; #3416 pinned it with `RequestBufferPoolTests`.) Behaviour
   is believed fine; each is a candidate ticket. The list with detail: `notes/v3-v4-behaviour-audit.md`.
-- **`Proxy.Twemproxy` has to work in 4.0** (D8, decided). MVP is "the basics work": connect, plain
-  key commands, multi-key commands twemproxy fans out, and the twemproxy-specific refusals (no tie-breaker,
-  pub/sub, transactions, server commands) behaving as v3 did. Verified against a real twemproxy in docker.
-  Out of scope for the MVP, and known to be stale: the `CommandMap.Twemproxy` exclusion list (commands added
-  since it was written default to allowed) and anything twemproxy itself has changed since.
 - **Two-core leftovers:**
   - `Subscription._subscribed` / `IsSubscribed` / `AnySubscribed` now mean only "something subscribed
     this"; collapsing them changes the never-sent case — look, don't delete.
@@ -105,9 +100,12 @@ Closed since the last update:
   Ubuntu push run of 079192e0 (2026-12-04), a commit that does not touch that path; green on every run
   either side. Same class as the `ServerTakesPrecendenceOverSnapshot` overwrite fixed in #3360, so check
   for a sibling race first if it recurs.
+- **`RespHashImportProbeTests.AConnectionLocalPreambleIsTheScriptSeamWithADifferentScope`** — once,
+  Windows, PR #3427 (2026-12-04), a ledger-only change; green on re-run.
 - **"Nothing inbound" timeouts in `RespCacheChurnTests`** — 2026-10-09, 2026-10-10 (Ubuntu), 2026-10-12
   (Windows net10.0), and again 2026-12-04 (Ubuntu, PR #3424, a docs-only change: `ChurnDoesNotDisableTheCache`
-  benchmark/16 callers, a SET timing out with 16 sent and 1 KiB inbound), purely async tests, clean locally over 25 class runs + 5 full suites. If it recurs,
+  benchmark/16 callers, a SET timing out with 16 sent and 1 KiB inbound), and 2026-12-05 (Ubuntu, PR #3431, also
+  docs-only: the same case, 16 sent, 10 KiB inbound), purely async tests, clean locally over 25 class runs + 5 full suites. If it recurs,
   take a dump mid-stall (the 2026-10-09 inline-completion stall was found that way) rather than retrying.
 - **`BacklogTests.TotalOutstandingIncludesBacklogQueue`** — intermittent and pre-existing (bisect put an
   unrelated commit at the same failure rate as the head). First suspect: the pings completing or faulting
@@ -193,6 +191,15 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-05: `Proxy.Twemproxy` works (D8).** Verified against a real twemproxy: a new `twemproxy` compose
+  service (0.5.0, port 7016, in front of 6379), which Ubuntu CI starts with the rest; Windows/WSL skips.
+  #3428 restored the two missing v3 behaviours: transactions refused at creation (MULTI/EXEC/DISCARD were
+  fixed frames that never consulted the command map) and cross-slot multi-key commands refused
+  (`RespTopology.RefusesCrossSlot`). #3430 made `CommandMap.Twemproxy` an include list taken from
+  twemproxy 0.5.0's parser, so anything newer is refused client-side instead of costing a reconnect;
+  `ROLE` had been allowed, which would have dropped a multi-endpoint twemproxy connection. Pinned by
+  `TwemproxyTests`. Still open, and not twemproxy-specific: a command map that *renames* MULTI/EXEC is
+  ignored by the same fixed frames.
 - **2026-12-04: #3425** — group methods forward their `CancellationToken` through every private core:
   geo search/search-and-store, `Bitmaps.FieldAsync`, `Keys.SortAsync`/`SortAndStoreAsync`,
   `VectorSets.SimilaritySearchAsync`, and the list push and multi-key pop methods all dropped it. Pinned by
