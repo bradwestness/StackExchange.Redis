@@ -6,7 +6,7 @@ item closes, delete it here and let the commit message hold the story. History a
 entries live in this file's git history. Behaviour differences v3 → v4 that belong in release notes are
 catalogued in `notes/v3-v4-behaviour-audit.md`.
 
-Last updated: 2026-12-04.
+Last updated: 2026-12-04 (later).
 
 ## Decisions waiting on Marc
 
@@ -14,12 +14,15 @@ Each has a default the work proceeds on until answered.
 
 | # | question | default meanwhile |
 |---|---|---|
-| D3 | **Alpha cadence.** Latest is 4.0.165-alpha, cut 2026-11-13 (GitHub Release on `v4` runs `release.yml`); the whole 3.5.0 absorption has landed since. | cut when Marc says; CI green first |
 | D4 | **Post the v4-port findings to PR #3251?** Drafted (spin-before-park +2.6% on `incr-conc64` in #3251's own reader; read-size hint is a hypothesis; drain-per-wake does not pay). Outward-facing. | not posted |
-| D8 | **`Proxy.Twemproxy`.** The core has no proxy-specific handling beyond the command map and a couple of `ServerType` checks: port v3's behaviour, or ship 4.0 without proxy support and have the option refuse loudly. | no change: the option is accepted, nothing more |
 
-Closed since the last update: **D5** — SER014 batch/transaction shipped as-is (2ca83a9d) and has not needed
-revisiting: conditions stay on the shipped `Condition` type, `RespBatch`/`RespTransaction` stay structs.
+Closed since the last update:
+- **D3** (alpha cadence): cut whenever CI is green; what matters is that the GitHub Release is marked
+  pre-release (and not latest), since `version.json`'s `-alpha` already covers NuGet. 4.0.196-alpha was cut
+  2026-12-04 on cd75f7e0.
+- **D8** (`Proxy.Twemproxy`): not optional. Proxy support has to work in 4.0; it is now under Pending.
+- Earlier: **D5** — SER014 batch/transaction shipped as-is (2ca83a9d) and has not needed revisiting:
+  conditions stay on the shipped `Condition` type, `RespBatch`/`RespTransaction` stay structs.
 
 ## Pending work (no decision needed)
 
@@ -63,6 +66,11 @@ revisiting: conditions stay on the shipped `Condition` type, `RespBatch`/`RespTr
   tie-breaker probe suppression, and five more. (`RequestBufferPool` accounting over live traffic was the
   ninth; #3416 pinned it with `RequestBufferPoolTests`.) Behaviour
   is believed fine; each is a candidate ticket. The list with detail: `notes/v3-v4-behaviour-audit.md`.
+- **`Proxy.Twemproxy` has to work in 4.0** (D8, decided). MVP is "the basics work": connect, plain
+  key commands, multi-key commands twemproxy fans out, and the twemproxy-specific refusals (no tie-breaker,
+  pub/sub, transactions, server commands) behaving as v3 did. Verified against a real twemproxy in docker.
+  Out of scope for the MVP, and known to be stale: the `CommandMap.Twemproxy` exclusion list (commands added
+  since it was written default to allowed) and anything twemproxy itself has changed since.
 - **Two-core leftovers:**
   - `Subscription._subscribed` / `IsSubscribed` / `AnySubscribed` now mean only "something subscribed
     this"; collapsing them changes the never-sent case — look, don't delete.
@@ -228,6 +236,6 @@ Newest first; closed entries are deleted (this file's git history holds them).
   sequential, −18…−26% at high concurrency — the rest is the mode itself (twice the frames each way).
   Mechanism and tests: `design/command-flow.md`, `RespSequenceCheckTests`, `HighIntegrityWireTests`.
 - `v4` branched 2026-10-06 from `marc/v4-core-operation`; packages compute as `4.0.N-alpha` (latest
-  4.0.165-alpha, 2026-11-13), assembly version `4.0.0.0`. `main` drift: none (the 3.5.0 absorption covered
+  4.0.196-alpha, 2026-12-04), assembly version `4.0.0.0`. `main` drift: none (the 3.5.0 absorption covered
   through #3396; the rev-list count overstates since the squashed intent-ports). CI at the branch head
   75992dad (#3425): green on Ubuntu and Windows, after one re-run of a flake (see Watch).
