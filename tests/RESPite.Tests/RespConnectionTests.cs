@@ -99,6 +99,8 @@ public class RespConnectionTests
 
         internal void Receive(string text) => _receiver!.OnReceived(Encoding.UTF8.GetBytes(text));
 
+        internal void Close(Exception? fault) => _receiver!.OnClosed(fault);
+
         public override ValueTask DisposeAsync() => default;
     }
 
@@ -710,6 +712,31 @@ public class RespConnectionTests
     }
 
     private const string CachingYes = "*3\r\n$6\r\nCLIENT\r\n$7\r\nCACHING\r\n$3\r\nYES\r\n";
+
+    [Fact]
+    public void ACloseThatRacesASendStillFailsTheRequest()
+    {
+        // the send checks closed before it takes the write lock, and Close does not take it - so a close can land
+        // after the check and empty the queue before the request is in it. Here it lands between the prefix's entry
+        // and the request's own, which is the same window made deterministic: Close drains the prefix entry, and the
+        // request is enqueued behind it into a connection nobody will read again. It used to sit there for ever -
+        // never answered, never failed, and invisible to a heartbeat that times out the replacement connection.
+        var transport = new InterceptingTransport();
+        var connection = new RespConnection(transport);
+        var message = PrefixedMessage.For(CachingYes, "*1\r\n$4\r\nPING\r\n");
+        transport.OnWrite = () =>
+        {
+            transport.OnWrite = null;
+            transport.Close(new InvalidOperationException("closed mid-send"));
+        };
+
+        Assert.True(connection.Send(message)); // the send itself got as far as staging
+        Assert.True(connection.IsClosed);
+
+        Assert.True(((IRespMessage)message).IsFinished, "the request must be failed, not left queued on a dead connection");
+        Assert.Equal(0, connection.PendingCount);
+        Assert.ThrowsAny<Exception>(() => message.GetResult(message.Token));
+    }
 
     [Fact]
     public void APrefixIsWrittenImmediatelyBeforeItsRequestAndItsReplyIsSwallowed()

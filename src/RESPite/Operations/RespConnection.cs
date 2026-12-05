@@ -226,6 +226,14 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             Write(check);
             Volatile.Write(ref _bytesSent, _bytesSent + check.Length);
         }
+
+        // A close that raced this send has already emptied the queue, and will not look again. The senders check
+        // closed before taking the write lock, and Close does not take it, so "checked open, then Close ran, then we
+        // enqueued" left this request in a dead connection's queue: never answered, never failed, and invisible to
+        // the heartbeat, which times out the connection that replaced this one - the caller waited for the test
+        // backstop. Enqueue-then-check pairs with Close's set-then-drain (both fenced), so one of the two always sees
+        // the other, and the drain is safe to run twice.
+        if (Volatile.Read(ref _closed) != 0) FailUnanswered(Volatile.Read(ref _fault) ?? ClosedFault());
     }
 
     /// <summary>The longest check command staged on the stack: the head (a renamed command can be longer than ECHO) plus the token and CRLF.</summary>
@@ -1481,20 +1489,15 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         }
     }
 
-    private void Close(Exception? fault)
+    /// <summary>Fail everything still waiting for a reply on a connection that has closed.</summary>
+    /// <remarks>
+    /// Called by <see cref="Close"/>, and by a send that staged a request after the close had already drained (see
+    /// <see cref="Stage"/>). Taken under the reader's lock (see <see cref="_pendingLock"/>): with <c>_closed</c>
+    /// already set, the reader takes nothing once we hold it, and what we take is everything still unanswered.
+    /// Failed outside the lock, since a completion can run whatever continuation is waiting on it.
+    /// </remarks>
+    private void FailUnanswered(Exception reason)
     {
-        if (Interlocked.Exchange(ref _closed, 1) != 0) return;
-
-        Volatile.Write(ref _fault, fault);
-        var reason = fault ?? ClosedFault();
-
-        // our own reference on the receive buffer; outstanding payloads keep it alive past this
-        var buffer = Interlocked.Exchange(ref _inbound, null);
-        buffer?.Release();
-
-        // Taken under the reader's lock (see _pendingLock): with _closed already set, the reader takes nothing
-        // once we hold it, and what we take is everything still unanswered. Failed outside the lock, since a
-        // completion can run whatever continuation is waiting on it.
         List<PendingEntry>? unanswered = null;
         lock (_pendingLock)
         {
@@ -1514,6 +1517,20 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
                 entry.Message.TrySetException(entry.Token, reason, definite: false);
             }
         }
+    }
+
+    private void Close(Exception? fault)
+    {
+        if (Interlocked.Exchange(ref _closed, 1) != 0) return;
+
+        Volatile.Write(ref _fault, fault);
+        var reason = fault ?? ClosedFault();
+
+        // our own reference on the receive buffer; outstanding payloads keep it alive past this
+        var buffer = Interlocked.Exchange(ref _inbound, null);
+        buffer?.Release();
+
+        FailUnanswered(reason);
 
         // a reply held for a check that will now never arrive is pending in the same sense: answered, unverified
         FaultParked(reason);

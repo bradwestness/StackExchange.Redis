@@ -181,6 +181,13 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-05: a close racing a send no longer orphans the request.** `RespConnection` senders check closed
+  before taking the write lock, and `Close` (which does not take it) drains `_pending`: a request staged after
+  the drain sat in a dead connection's queue, never answered or failed, and invisible to the heartbeat (which
+  times out the replacement) - found by `OrdinaryClosureTests` as a writer waiting out the 2-minute test
+  backstop. `Stage` now re-checks closed after enqueueing and fails what is left, as `Park` already did.
+  Pinned in `RespConnectionTests.ACloseThatRacesASendStillFailsTheRequest` - but note `RESPite.Tests` is not
+  in CI's `dotnet test` (only `StackExchange.Redis.Tests` is), so that pin runs locally only.
 - **2026-12-05: `CancellationTests.WithCancellation_CancelledToken_...` no longer races.** It cancels through
   `Strings.SetAsync`'s own token instead of `Task.WaitAsync`, and also pins that a pre-cancelled call is never
   sent (the key stays absent); the net481 skip that only existed for `WaitAsync` is gone.
