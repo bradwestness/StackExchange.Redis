@@ -28,3 +28,12 @@ services:
     ports:
       - 7015:7015 # Cluster
       - 8001:8001 # Admin
+  twemproxy:
+    build:
+      context: .docker/Twemproxy
+    platform: linux
+    depends_on:
+      redis:
+        condition: service_started
+    ports:
+      - 7016:7016 # twemproxy, in front of 6379

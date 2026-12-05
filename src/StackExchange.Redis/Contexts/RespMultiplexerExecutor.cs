@@ -396,7 +396,12 @@ namespace StackExchange.Redis
             // THE fast path, and the reason topology is a volatile bool rather than anything richer.
             // Note the flags still travel: outside cluster there is no slot to resolve, but there may
             // still be a replica to prefer.
-            if (!_topology.RoutesBySlot) return _any(request.Command, request.Flags) ?? ThrowNoEndpoint();
+            if (!_topology.RoutesBySlot)
+            {
+                // twemproxy: nothing to route by, but a cross-slot command is still refused, as v3 did
+                if (_topology.RefusesCrossSlot && request.Slot == ServerSelectionStrategy.MultipleSlots) ThrowCrossSlot();
+                return _any(request.Command, request.Flags) ?? ThrowNoEndpoint();
+            }
 
             var slot = request.Slot;
             if (slot == ServerSelectionStrategy.MultipleSlots) ThrowCrossSlot();

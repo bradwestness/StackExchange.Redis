@@ -141,7 +141,9 @@ Ordered roughly by how likely a v3 user is to notice.
 
 ### Known gaps (as of this audit)
 
-- **The new core has no proxy (`Proxy.Twemproxy`) handling yet** — stated in the code as "a real gap".
+- ~~**The new core has no proxy (`Proxy.Twemproxy`) handling yet**~~ — closed: most of it was in fact in place;
+  the two missing v3 behaviours (transactions refused at creation, cross-slot multi-key commands refused)
+  were restored and pinned against a real twemproxy in `TwemproxyTests`.
 - The nine most recent `main` commits (up to `9d17974f`) are not yet merged into v4 (normal under the
   absorb-by-merging policy; at least #3330 has a v4-native port already, #3332).
 

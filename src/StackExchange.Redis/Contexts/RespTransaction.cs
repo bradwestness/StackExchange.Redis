@@ -86,6 +86,15 @@ namespace StackExchange.Redis
             _inner = inner ?? throw new ArgumentNullException(nameof(inner));
             _context = context ?? new RespContext();
             _reusable = reusable;
+
+            // MULTI/EXEC/DISCARD go out as fixed frames rather than through the renderer, so nothing on the
+            // write path consults the command map for them; refuse here instead, as v3's RedisTransaction
+            // constructor did. It matters most for a proxy: twemproxy disables all three and closes the
+            // connection on any of them, so a transaction that got as far as the wire would cost a reconnect.
+            var map = _context.CommandMap;
+            map.AssertAvailable(RedisCommand.MULTI);
+            map.AssertAvailable(RedisCommand.EXEC);
+            map.AssertAvailable(RedisCommand.DISCARD);
         }
 
         /// <inheritdoc/>

@@ -186,6 +186,11 @@ public static class TestConfig
         public int ProxyPort { get; set; } = 7015;
 
         public string ProxyServerAndPort => ProxyServer + ":" + ProxyPort.ToString();
+
+        public string TwemproxyServer { get; set; } = "127.0.0.1";
+        public int TwemproxyPort { get; set; } = 7016;
+
+        public string TwemproxyServerAndPort => TwemproxyServer + ":" + TwemproxyPort.ToString();
         public string[] ActiveActiveEndpoints { get; set; } = [];
     }
 }

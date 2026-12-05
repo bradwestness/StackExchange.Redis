@@ -100,6 +100,8 @@ namespace StackExchange.Redis
             // OnServerType. See RespTopology, which says this in its own remarks.
             _topology = new RespTopology(SeedTopology(multiplexer))
             {
+                RefusesCrossSlot = multiplexer.RawConfig.Proxy == Proxy.Twemproxy,
+
                 // only worth an INFO REPLICATION per connection when there is something to prefer a
                 // replica OVER; a cluster learns the same thing from a reply it reads anyway. The endpoints the
                 // multiplexer was given, not the configured ones: a sentinel-managed connection is configured

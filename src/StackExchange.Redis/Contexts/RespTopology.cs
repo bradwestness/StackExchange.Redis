@@ -158,7 +158,20 @@ namespace StackExchange.Redis
         /// then needed cannot be recovered, because by then the request is rendered and the key bytes have
         /// been handed on.
         /// </remarks>
-        internal bool NeedsSlots => (RespClusterState)Volatile.Read(ref _state) != RespClusterState.No;
+        internal bool NeedsSlots => RefusesCrossSlot || (RespClusterState)Volatile.Read(ref _state) != RespClusterState.No;
+
+        /// <summary>
+        /// Whether a multi-key command whose keys hash to different slots is refused client-side even though
+        /// nothing routes by slot: twemproxy, fixed for the life of the multiplexer.
+        /// </summary>
+        /// <remarks>
+        /// v3's <c>ServerSelectionStrategy</c> did this for <see cref="ServerType.Twemproxy"/>. Twemproxy shards
+        /// by its own hash, not the cluster one, but hash tags mean the same to both - so the cluster slot is a
+        /// close enough proxy for "these keys might live on different backends", which twemproxy only handles
+        /// for the commands it knows how to split. Keeps <see cref="NeedsSlots"/> true, so the slot is
+        /// computed.
+        /// </remarks>
+        internal bool RefusesCrossSlot { get; init; }
 
         /// <summary>Whether the slot decides which endpoint serves the command.</summary>
         /// <remarks>False while unknown: routing on a guess is wrong, not merely wasteful.</remarks>
