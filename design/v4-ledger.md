@@ -188,6 +188,9 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-05: a renamed `MULTI`/`EXEC`/`UNWATCH` is honoured.** They were pre-built frames that ignored the command
+  map (left open by the Twemproxy entry below); `CommandMap.GetTransactionFrame` now builds them once per map, and a
+  map that disables `UNWATCH` skips it. Pinned in `RespTransactionTests`.
 - **2026-12-05: abandoned connects let go.** A timed-out attempt in the default (async) mode kept its socket in
   SYN-SENT until the OS gave up; the connect token now disposes the socket, as the dedicated-thread path did, which
   also releases a stalled TLS handshake. The handshake and the configuration-channel subscribe honour their token by

@@ -269,6 +269,43 @@ namespace StackExchange.Redis
 
         internal ReadOnlySpan<byte> GetResp(RedisCommand command) => map[(int)command].GetResp(bytes);
 
+        private byte[]? _multiFrame, _execFrame, _unwatchFrame;
+
+        /// <summary>
+        /// A whole request for an argument-less transaction command (<c>MULTI</c>, <c>EXEC</c>, <c>UNWATCH</c>) under this
+        /// map's spelling, built once per map; empty if the map disables it.
+        /// </summary>
+        /// <remarks>
+        /// These are written as pre-built frames rather than through the renderer, which is why they once ignored the map
+        /// altogether: a map that renamed <c>MULTI</c> still had <c>MULTI</c> sent. Maps are immutable, so the frame is too.
+        /// </remarks>
+        internal ReadOnlySpan<byte> GetTransactionFrame(RedisCommand command)
+        {
+            ref var frame = ref _multiFrame;
+            switch (command)
+            {
+                case RedisCommand.MULTI: break;
+                case RedisCommand.EXEC: frame = ref _execFrame; break;
+                case RedisCommand.UNWATCH: frame = ref _unwatchFrame; break;
+                default: throw new ArgumentOutOfRangeException(nameof(command));
+            }
+
+            if (frame is null)
+            {
+                var name = GetResp(command); // "$5\r\nMULTI\r\n", or the renamed spelling; empty if disabled
+                var built = name.IsEmpty ? Array.Empty<byte>() : new byte[4 + name.Length];
+                if (built.Length != 0)
+                {
+                    "*1\r\n"u8.CopyTo(built);
+                    name.CopyTo(built.AsSpan(4));
+                }
+
+                frame = built; // a race builds the same bytes twice, which is harmless
+            }
+
+            return frame;
+        }
+
         internal bool IsAvailable(RedisCommand command) => !map[(int)command].IsEmpty;
 
         private static RedisCommand[]? s_AllCommands;

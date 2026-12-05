@@ -99,6 +99,54 @@ public class RespTransactionTests
         Assert.Equal(7, await second);
     }
 
+    private static CommandMap RenamedTransactionCommands() => CommandMap.Create(new System.Collections.Generic.Dictionary<string, string?>
+    {
+        ["MULTI"] = "XMULTI",
+        ["EXEC"] = "XEXEC",
+        ["UNWATCH"] = "XUNWATCH",
+    });
+
+    [Fact]
+    public async Task ARenamedMultiAndExecAreSentUnderTheirNewNames()
+    {
+        // MULTI and EXEC are written as pre-built frames rather than through the renderer, and once ignored the map
+        // entirely: a server that had renamed them was sent the originals, which it refuses
+        var (endpoint, transport) = await ConnectedAsync();
+        var before = transport.Written;
+
+        var tran = new RespTransactionExecutor(endpoint, new RespContext(RenamedTransactionCommands()));
+        var context = new RespDatabaseContext(new RespContext().WithExecutor(tran));
+
+        var first = context.Strings.GetAsync("a");
+        var executing = tran.ExecuteAsync();
+        Assert.Equal("*1|$6|XMULTI|*2|$3|GET|$1|a|*1|$5|XEXEC|", transport.Written.Substring(before.Length));
+
+        transport.Reply("+OK\r\n+QUEUED\r\n*1\r\n$1\r\nA\r\n");
+        Assert.True(await executing);
+        Assert.Equal("A", (string?)await first);
+    }
+
+    [Fact]
+    public async Task ARenamedUnwatchIsSentUnderItsNewName()
+    {
+        var (endpoint, transport) = await ConnectedAsync();
+        var before = transport.Written;
+
+        var tran = new RespTransactionExecutor(endpoint, new RespContext(RenamedTransactionCommands()));
+        tran.AddCondition(Condition.KeyExists("guard"));
+        var context = new RespDatabaseContext(new RespContext().WithExecutor(tran));
+
+        var pending = context.Strings.GetAsync("a");
+        var executing = tran.ExecuteAsync();
+
+        var first = transport.Written.Substring(before.Length);
+        transport.Reply("+OK\r\n:0\r\n"); // watched, and the key does NOT exist
+
+        Assert.False(await executing);
+        Assert.Equal("*1|$8|XUNWATCH|", transport.Written.Substring(before.Length + first.Length));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await pending);
+    }
+
     [Fact]
     public async Task AQueuedReceiptIsNotMistakenForAResult()
     {

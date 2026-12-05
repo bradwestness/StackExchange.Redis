@@ -370,7 +370,7 @@ namespace StackExchange.Redis
                 if (conditions is not null && !await CheckAsync(target, connection, conditions, verdicts).ConfigureAwait(false))
                 {
                     // a condition did not hold: the transaction is NOT sent, and nothing it queued ran
-                    Discard(connection, queue);
+                    Discard(connection, queue, _context.CommandMap);
                     return false;
                 }
 
@@ -393,7 +393,8 @@ namespace StackExchange.Redis
                         conditions is null ? null : OnAborted,
                         (run, count) => target.TryWriteRun(connection, run, count),
                         flags,
-                        _context.Cache?.TransactionPrefix(queue ?? EmptyBody)))
+                        _context.Cache?.TransactionPrefix(queue ?? EmptyBody),
+                        _context.CommandMap))
                 {
                     Fail(queue, "The connection was lost before the transaction could be sent.");
                     return false;
@@ -612,9 +613,9 @@ namespace StackExchange.Redis
             return slot;
         }
 
-        private static void Discard(RespConnection connection, List<QueuedOperation>? queue)
+        private static void Discard(RespConnection connection, List<QueuedOperation>? queue, CommandMap commandMap)
         {
-            Unwatch(connection);
+            Unwatch(connection, commandMap);
 
             // NOT an exception: "a precondition did not hold" is a real outcome of a real transaction,
             // and the old surface reports it by returning false from Execute while every queued command's
@@ -626,10 +627,13 @@ namespace StackExchange.Redis
             foreach (var (operation, token) in queue) operation.TrySetCanceledInline(token);
         }
 
-        private static void Unwatch(RespConnection connection)
+        private static void Unwatch(RespConnection connection, CommandMap commandMap)
         {
+            var frame = commandMap.GetTransactionFrame(RedisCommand.UNWATCH);
+            if (frame.IsEmpty) return; // disabled: the watches lapse at the next EXEC or DISCARD instead
+
             var unwatch = RespPayloadOperation.Rent();
-            unwatch.Attach(UnwatchFrame, CommandFlags.None, default);
+            unwatch.Attach(frame, CommandFlags.None, default);
             if (!connection.Send(unwatch)) unwatch.EnsureFaulted(CommandFlags.None);
             RespPayloadOperation.DiscardReply(unwatch);
         }
@@ -686,6 +690,10 @@ namespace StackExchange.Redis
         /// A frame to write ahead of <c>MULTI</c>, or null: the cache's <c>CLIENT CACHING NO</c> for a
         /// transaction that contains reads (see <see cref="Caching.RespClientCache.TransactionPrefix"/>).
         /// </param>
+        /// <param name="commandMap">
+        /// How <c>MULTI</c> and <c>EXEC</c> are spelled; null for the default map. The constructor has already refused a map
+        /// that disables them.
+        /// </param>
         internal static bool TrySendOver(
             RespConnection? connection,
             List<QueuedOperation> operations,
@@ -693,19 +701,21 @@ namespace StackExchange.Redis
             Action? onAborted = null,
             Func<RespRunEntry[], int, bool>? send = null,
             CommandFlags flags = CommandFlags.None,
-            byte[]? multiPrefix = null)
+            byte[]? multiPrefix = null,
+            CommandMap? commandMap = null)
         {
             exec = default;
+            commandMap ??= CommandMap.Default;
             if (connection is null || connection.IsClosed) return false;
 
             // the MULTI carries the transaction's CLIENT CACHING NO, if the cache wants one: inside the
             // transaction it would be queued and counted in EXEC's array; ahead of MULTI it governs all of it
             var multi = RespPayloadOperation.Rent();
-            multi.Attach(MultiFrame, CommandFlags.None, default, multiPrefix);
+            multi.Attach(commandMap.GetTransactionFrame(RedisCommand.MULTI), CommandFlags.None, default, multiPrefix);
             multi.SequenceChecked = false; // MULTI opens the span; a check after it would join the transaction
 
             var execOperation = new RespExecOperation();
-            execOperation.Attach(ExecFrame, operations, onAborted, flags);
+            execOperation.Attach(commandMap.GetTransactionFrame(RedisCommand.EXEC), operations, onAborted, flags);
 
             var run = new RespRunEntry[operations.Count + 2];
             run[0] = RespRunEntry.Of(multi);
@@ -722,12 +732,6 @@ namespace StackExchange.Redis
             exec = new ValueTask<bool>(execOperation, execOperation.Token);
             return true;
         }
-
-        private static ReadOnlySpan<byte> MultiFrame => "*1\r\n$5\r\nMULTI\r\n"u8;
-
-        private static ReadOnlySpan<byte> ExecFrame => "*1\r\n$4\r\nEXEC\r\n"u8;
-
-        private static ReadOnlySpan<byte> UnwatchFrame => "*1\r\n$7\r\nUNWATCH\r\n"u8;
 
         /// <summary>Fail everything queued; for a transaction discarded rather than executed.</summary>
         internal void Abandon(Exception fault)
