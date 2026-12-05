@@ -350,12 +350,35 @@ public class CommandRetryCategoryUnitTests(ITestOutputHelper log)
     [Fact]
     public async Task ServerSubCommands_AreCategorizedBySubCommand()
     {
-        // CLUSTER defaults to server-admin, but NODES only reads - and stays node-scoped: the answer belongs
-        // to the server we asked
-        var executor = new RoundTripExecutor("$0\r\n\r\n");
-        await Server(executor).Diagnostics.ClusterNodesRaw();
-        var flags = AssertCategory(ReadOnly, executor, "CLUSTER NODES");
-        Assert.True((flags & CommandFlagsInternal.CommandServerSpecific) != 0, "CLUSTER NODES should be node-scoped");
+        const CommandFlags ServerAdmin = CommandFlags.CommandRetryServerAdmin,
+                           Connection = CommandFlags.CommandRetryConnection;
+
+        // every one of these stays node-scoped: the answer (or the effect) belongs to the server we asked
+
+        // CLUSTER defaults to server-admin, but NODES only reads
+        await AssertNodeScoped(ReadOnly, "$0\r\n\r\n", s => Discard(s.Diagnostics.ClusterNodesRaw()), "CLUSTER NODES");
+
+        // MEMORY defaults to read-only, so PURGE was once treated as a harmless read
+        await AssertNodeScoped(ServerAdmin, Ok, s => s.Diagnostics.MemoryPurgeAsync(), "MEMORY PURGE");
+
+        // SLOWLOG defaults to server-admin, but GET only reads - with and without a count, which are two spellings
+        await AssertNodeScoped(ReadOnly, Empty, s => Discard(s.Diagnostics.SlowLogAsync()), "SLOWLOG GET");
+        await AssertNodeScoped(ReadOnly, Empty, s => Discard(s.Diagnostics.SlowLogAsync(25)), "SLOWLOG GET count");
+
+        // CONFIG defaults to server-admin; CONFIG GET is safe metadata (as the docs already claimed)
+        await AssertNodeScoped(Connection, Empty, s => Discard(s.Config.GetArray("maxmemory")), "CONFIG GET");
+
+        // and the caller still wins on the ladder, without losing the node-scoped bit
+        await AssertNodeScoped(CallerOverride, Ok, s => s.Diagnostics.MemoryPurgeAsync(CallerOverride), "MEMORY PURGE, caller override");
+    }
+
+    /// <summary>Issue one command through the server surface; assert its category, and that it is node-scoped.</summary>
+    private async Task AssertNodeScoped(CommandFlags expected, string reply, Func<RespServerContext, ValueTask> call, string because)
+    {
+        var executor = new RoundTripExecutor(reply);
+        await call(Server(executor));
+        var flags = AssertCategory(expected, executor, because);
+        Assert.True((flags & CommandFlagsInternal.CommandServerSpecific) != 0, $"{because} should be node-scoped");
     }
 
     [Fact]

@@ -55,10 +55,11 @@ Closed since the last update:
   Rejected, with reasons in the commits: per-entry striped refcounts (~150 MB of padded counters),
   pinned-object heap for entries (no better), finalizer-driven slab recycling (interior pointers outlive
   the wrapper; finalizable objects are mid-life by construction).
-- **Test-coverage debts:** eight regression pins (born from production incidents) that died with the old core
+- **Test-coverage debts:** seven regression pins (born from production incidents) that died with the old core
   and were not re-pinned end-to-end — #2919 teardown misroute, #3282 mid-batch fault injection, cluster
-  tie-breaker probe suppression, and five more. (`RequestBufferPool` accounting over live traffic was the
-  ninth; #3416 pinned it with `RequestBufferPoolTests`.) Behaviour
+  tie-breaker probe suppression, and four more. (`RequestBufferPool` accounting over live traffic was one;
+  #3416 pinned it with `RequestBufferPoolTests`. Per-subcommand retry categories were another, re-pinned
+  2026-12-05.) Behaviour
   is believed fine; each is a candidate ticket. The list with detail: `notes/v3-v4-behaviour-audit.md`.
 - **Two-core leftovers:**
   - `Subscription._subscribed` / `IsSubscribed` / `AnySubscribed` now mean only "something subscribed

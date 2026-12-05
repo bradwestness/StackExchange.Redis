@@ -204,8 +204,10 @@ end-to-end. Each is a candidate ticket, not a known bug:
    (arguments render to bytes at call time), near-covered, no exact end-to-end twin.
 6. **"Ordinary closure never raises `InternalError`"** (Issue3167): the failing path is gone, but the
    contract on the still-public event is unpinned.
-7. **Per-subcommand retry categories** (MEMORY PURGE, SLOWLOG GET, CONFIG GET): overrides verified
-   present in source; only CLUSTER NODES keeps a direct test.
+7. **Paid** (`CommandRetryCategoryUnitTests.ServerSubCommands_AreCategorizedBySubCommand`, which now asserts
+   v3's full set again through the server groups, which the legacy `IServer` methods also use).
+   **Per-subcommand retry categories** (MEMORY PURGE, SLOWLOG GET, CONFIG GET): overrides verified
+   present in source; only CLUSTER NODES kept a direct test.
 8. **`BeforeSocketConnect` effect**: the test now only counts invocations; verified in source that the
    callback runs against the real socket pre-connect (`RespTransportFactory`), with the original
    endpoint. The old writer's short-`GetSpan` torture tests are moot by construction (the new
