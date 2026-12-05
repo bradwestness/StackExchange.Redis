@@ -364,7 +364,7 @@ public class SSLTests(ITestOutputHelper output, SSLTests.SSLServerFixture fixtur
     }
 
     [Fact]
-    public void SSLHostIsOnlyExplicitlyConfigured()
+    public void SSLHostInferredFromEndpoints()
     {
         var options = new ConfigurationOptions
         {
@@ -376,7 +376,7 @@ public class SSLTests(ITestOutputHelper output, SSLTests.SSLServerFixture fixtur
             },
             Ssl = true,
         };
-        Assert.Null(options.SslHost);
+        Assert.Equal("mycache.rediscache.windows.net", options.SslHost); // inferred (#3420: this was null in 3.3.1 - 3.5.x)
         options.SslHost = "override.rediscache.windows.net";
         Assert.Equal("override.rediscache.windows.net", options.SslHost);
         options = new ConfigurationOptions()

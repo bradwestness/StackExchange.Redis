@@ -1009,21 +1009,37 @@ namespace StackExchange.Redis
         /// The target host to use for SNI and certificate validation; setting a value here enables SSL mode.
         /// </summary>
         /// <remarks>
-        /// When explicitly configured, this overrides the host for every endpoint. When unset, connections to a
-        /// <see cref="DnsEndPoint"/> use that endpoint's host, allowing hostname-routed clusters to use a distinct
-        /// SNI name for each node.
+        /// <para>
+        /// When explicitly configured, this overrides the host for every endpoint. When not, this reports the host
+        /// inferred from <see cref="EndPoints"/> by <see cref="DefaultOptionsProvider.GetSslHostFromEndpoints(EndPointCollection)"/>
+        /// (typically the common host name of the configured endpoints), which is what the configured endpoints, and any
+        /// endpoint known only by its address, use.
+        /// </para>
+        /// <para>
+        /// The exception is an endpoint discovered at runtime and advertised by host name (for example a cluster node):
+        /// unless this is explicitly configured, that endpoint uses its own host name, allowing hostname-routed clusters
+        /// to use a distinct SNI name for each node.
+        /// </para>
         /// </remarks>
         public string? SslHost
         {
-            get => sslHost;
+            get => sslHost ?? Defaults.GetSslHostFromEndpoints(EndPoints);
             set => sslHost = value;
         }
 
+        /// <summary>
+        /// The TLS host name (SNI and certificate validation) for a connection to <paramref name="endpoint"/>: an explicit
+        /// <see cref="SslHost"/>; else, for a <see cref="DnsEndPoint"/> discovered at runtime, its own host; else the host
+        /// inferred from <see cref="EndPoints"/>; else the endpoint's own host or address.
+        /// </summary>
+        /// <remarks>Only meaningful on the configuration the multiplexer was created from, whose <see cref="EndPoints"/> are the configured ones.</remarks>
         internal string ResolveTlsHostName(EndPoint endpoint)
         {
-            var host = sslHost;
-            if (host.IsNullOrWhiteSpace() && endpoint is not DnsEndPoint)
+            var host = sslHost; // the explicit value only: the getter's inferred one isn't meant for discovered host names
+            if (host.IsNullOrWhiteSpace() && (endpoint is not DnsEndPoint || EndPoints.Contains(endpoint)))
             {
+                // an address, or one of the configured endpoints: the provider's inferred host (as it always was, so a
+                // provider that overrides GetSslHostFromEndpoints still applies to the endpoints it was shown)
                 host = Defaults.GetSslHostFromEndpoints(EndPoints);
             }
             return Format.GetTlsHostName(endpoint, host);

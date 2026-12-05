@@ -51,9 +51,9 @@ public readonly struct TlsOptions
     internal TlsOptions WithTls() => new(_options, forceTls: true);
 
     /// <summary>
-    /// The configured TLS host name, used for SNI and certificate validation; corresponds to
-    /// <see cref="ConfigurationOptions.SslHost"/>. Usually prefer <see cref="ResolveHost"/>, which
-    /// applies the same endpoint fallback the library's own TLS path uses.
+    /// The configured (or, when not set, inferred) TLS host name, used for SNI and certificate validation;
+    /// corresponds to <see cref="ConfigurationOptions.SslHost"/>. Usually prefer <see cref="ResolveHost"/>, which
+    /// gives the host for a specific endpoint, exactly as the library's own TLS path does.
     /// </summary>
     public string? SslHost => _options?.SslHost;
 
@@ -97,8 +97,9 @@ public readonly struct TlsOptions
 
     /// <summary>
     /// The TLS host name to use for the given endpoint. An explicitly configured <see cref="SslHost"/> always
-    /// wins. Otherwise, a <see cref="DnsEndPoint"/> uses its own host, and an address endpoint uses the inferred
-    /// configuration host when available before falling back to its address.
+    /// wins. Otherwise, a <see cref="DnsEndPoint"/> discovered at runtime uses its own host, and anything else (a
+    /// configured endpoint, or an address) uses the inferred configuration host when available, before falling back
+    /// to the endpoint's own host or address.
     /// </summary>
     public string ResolveHost(EndPoint endpoint)
         => _options?.ResolveTlsHostName(endpoint) ?? Format.ToStringHostOnly(endpoint);

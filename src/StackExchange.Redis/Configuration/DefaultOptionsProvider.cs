@@ -487,13 +487,14 @@ namespace StackExchange.Redis.Configuration
         public virtual bool GetDefaultSsl(EndPointCollection endPoints) => false;
 
         /// <summary>
-        /// Gets the SSL host to infer when <see cref="ConfigurationOptions.SslHost"/> is not explicitly set, for
-        /// endpoints that don't already carry their own host name (customizable in case of internal certificate shenanigans).
+        /// Gets the SSL host to infer when <see cref="ConfigurationOptions.SslHost"/> is not explicitly set (customizable in
+        /// case of internal certificate shenanigans); this is also what the <see cref="ConfigurationOptions.SslHost"/> getter
+        /// reports in that case.
         /// </summary>
         /// <remarks>
-        /// Only consulted for non-<see cref="DnsEndPoint"/> connections - a <see cref="DnsEndPoint"/> always uses its
-        /// own <see cref="DnsEndPoint.Host"/> instead, so in practice this applies to IP endpoints, such as ones
-        /// discovered via cluster topology.
+        /// Used for connections to the configured endpoints, and to any endpoint known only by its address (such as one
+        /// discovered via cluster topology). An endpoint discovered at runtime and advertised by host name uses its own
+        /// <see cref="DnsEndPoint.Host"/> instead.
         /// </remarks>
         /// <param name="endPoints">The configured endpoints to determine SSL host from (e.g. from the port).</param>
         /// <returns>The common host, if any, detected from the endpoint collection.</returns>
