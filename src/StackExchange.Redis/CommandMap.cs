@@ -28,32 +28,46 @@ namespace StackExchange.Redis
         /// <summary>
         /// The commands available to <a href="https://github.com/twitter/twemproxy">twemproxy</a>.
         /// </summary>
-        /// <remarks><seealso href="https://github.com/twitter/twemproxy/blob/master/notes/redis.md"/></remarks>
-        public static CommandMap Twemproxy { get; } = CreateImpl(null, exclusions: new HashSet<RedisCommand>
+        /// <remarks>
+        /// <para>
+        /// An <b>include</b> list: every command not named here is unavailable. Twemproxy closes the connection on
+        /// a command it does not recognise, so a command added to Redis (and to this library) since this list was
+        /// written must be refused client-side by default, not sent and paid for with a reconnect.
+        /// </para>
+        /// <para>
+        /// The commands recognised by twemproxy 0.5.0's request parser (<c>src/proto/nc_redis.c</c>), less
+        /// <c>MOVE</c> (databases other than 0 are not available through twemproxy), <c>SELECT</c> (twemproxy
+        /// issues that itself, from its pool configuration) and <c>COMMAND</c> (only the form without arguments
+        /// is accepted). <c>PING</c>, <c>QUIT</c> and <c>AUTH</c> are answered by twemproxy itself.
+        /// </para>
+        /// <seealso href="https://github.com/twitter/twemproxy/blob/master/notes/redis.md"/>
+        /// </remarks>
+        public static CommandMap Twemproxy { get; } = CreateIncluding(new HashSet<RedisCommand>
         {
-            RedisCommand.KEYS, RedisCommand.MIGRATE, RedisCommand.MOVE, RedisCommand.OBJECT, RedisCommand.RANDOMKEY,
-            RedisCommand.RENAME, RedisCommand.RENAMENX, RedisCommand.SCAN,
-
-            RedisCommand.BITOP, RedisCommand.MSETEX, RedisCommand.MSETNX,
-
-            RedisCommand.BLPOP, RedisCommand.BRPOP, RedisCommand.BRPOPLPUSH, // yeah, me neither!
-
-            RedisCommand.PSUBSCRIBE, RedisCommand.PUBLISH, RedisCommand.PUNSUBSCRIBE, RedisCommand.SUBSCRIBE, RedisCommand.UNSUBSCRIBE, RedisCommand.SPUBLISH, RedisCommand.SSUBSCRIBE, RedisCommand.SUNSUBSCRIBE,
-
-            RedisCommand.DISCARD, RedisCommand.EXEC, RedisCommand.MULTI, RedisCommand.UNWATCH, RedisCommand.WATCH,
-
-            RedisCommand.SCRIPT,
-
-            RedisCommand.ECHO, RedisCommand.SELECT,
-
-            // twemproxy *closes the connection* on an unsupported command, so HELLO is fatal, not just useless
-            RedisCommand.HELLO,
-
-            RedisCommand.BGREWRITEAOF, RedisCommand.BGSAVE, RedisCommand.CLIENT, RedisCommand.CLUSTER, RedisCommand.CONFIG, RedisCommand.DBSIZE,
-            RedisCommand.DEBUG, RedisCommand.FLUSHALL, RedisCommand.FLUSHDB, RedisCommand.INFO, RedisCommand.LASTSAVE, RedisCommand.MONITOR, RedisCommand.REPLICAOF,
-            RedisCommand.SAVE, RedisCommand.SHUTDOWN, RedisCommand.SLAVEOF, RedisCommand.SLOWLOG, RedisCommand.SYNC, RedisCommand.TIME, RedisCommand.HOTKEYS,
-
-            RedisCommand.BLESS,
+            RedisCommand.APPEND, RedisCommand.AUTH, RedisCommand.BITCOUNT, RedisCommand.BITFIELD, RedisCommand.BITPOS, RedisCommand.COPY,
+            RedisCommand.DECR, RedisCommand.DECRBY, RedisCommand.DEL, RedisCommand.DUMP, RedisCommand.EVAL, RedisCommand.EVALSHA,
+            RedisCommand.EXISTS, RedisCommand.EXPIRE, RedisCommand.EXPIREAT, RedisCommand.GEOADD, RedisCommand.GEODIST,
+            RedisCommand.GEOHASH, RedisCommand.GEOPOS, RedisCommand.GEORADIUS, RedisCommand.GEORADIUSBYMEMBER, RedisCommand.GEOSEARCH,
+            RedisCommand.GEOSEARCHSTORE, RedisCommand.GET, RedisCommand.GETBIT, RedisCommand.GETDEL, RedisCommand.GETEX,
+            RedisCommand.GETRANGE, RedisCommand.GETSET, RedisCommand.HDEL, RedisCommand.HEXISTS, RedisCommand.HGET, RedisCommand.HGETALL,
+            RedisCommand.HINCRBY, RedisCommand.HINCRBYFLOAT, RedisCommand.HKEYS, RedisCommand.HLEN, RedisCommand.HMGET, RedisCommand.HMSET,
+            RedisCommand.HRANDFIELD, RedisCommand.HSCAN, RedisCommand.HSET, RedisCommand.HSETNX, RedisCommand.HSTRLEN, RedisCommand.HVALS,
+            RedisCommand.INCR, RedisCommand.INCRBY, RedisCommand.INCRBYFLOAT, RedisCommand.LINDEX, RedisCommand.LINSERT, RedisCommand.LLEN,
+            RedisCommand.LMOVE, RedisCommand.LPOP, RedisCommand.LPOS, RedisCommand.LPUSH, RedisCommand.LPUSHX, RedisCommand.LRANGE,
+            RedisCommand.LREM, RedisCommand.LSET, RedisCommand.LTRIM, RedisCommand.MGET, RedisCommand.MSET, RedisCommand.PERSIST,
+            RedisCommand.PEXPIRE, RedisCommand.PEXPIREAT, RedisCommand.PFADD, RedisCommand.PFCOUNT, RedisCommand.PFMERGE, RedisCommand.PING,
+            RedisCommand.PSETEX, RedisCommand.PTTL, RedisCommand.QUIT, RedisCommand.RESTORE, RedisCommand.RPOP, RedisCommand.RPOPLPUSH,
+            RedisCommand.RPUSH, RedisCommand.RPUSHX, RedisCommand.SADD, RedisCommand.SCARD, RedisCommand.SDIFF, RedisCommand.SDIFFSTORE,
+            RedisCommand.SET, RedisCommand.SETBIT, RedisCommand.SETEX, RedisCommand.SETNX, RedisCommand.SETRANGE, RedisCommand.SINTER,
+            RedisCommand.SINTERSTORE, RedisCommand.SISMEMBER, RedisCommand.SMEMBERS, RedisCommand.SMISMEMBER, RedisCommand.SMOVE,
+            RedisCommand.SORT, RedisCommand.SPOP, RedisCommand.SRANDMEMBER, RedisCommand.SREM, RedisCommand.SSCAN, RedisCommand.STRLEN,
+            RedisCommand.SUNION, RedisCommand.SUNIONSTORE, RedisCommand.TOUCH, RedisCommand.TTL, RedisCommand.TYPE, RedisCommand.UNLINK,
+            RedisCommand.ZADD, RedisCommand.ZCARD, RedisCommand.ZCOUNT, RedisCommand.ZDIFF, RedisCommand.ZDIFFSTORE, RedisCommand.ZINCRBY,
+            RedisCommand.ZINTER, RedisCommand.ZINTERSTORE, RedisCommand.ZLEXCOUNT, RedisCommand.ZMSCORE, RedisCommand.ZPOPMAX,
+            RedisCommand.ZPOPMIN, RedisCommand.ZRANDMEMBER, RedisCommand.ZRANGE, RedisCommand.ZRANGEBYLEX, RedisCommand.ZRANGEBYSCORE,
+            RedisCommand.ZRANGESTORE, RedisCommand.ZRANK, RedisCommand.ZREM, RedisCommand.ZREMRANGEBYLEX, RedisCommand.ZREMRANGEBYRANK,
+            RedisCommand.ZREMRANGEBYSCORE, RedisCommand.ZREVRANGE, RedisCommand.ZREVRANGEBYLEX, RedisCommand.ZREVRANGEBYSCORE,
+            RedisCommand.ZREVRANK, RedisCommand.ZSCAN, RedisCommand.ZSCORE, RedisCommand.ZUNION, RedisCommand.ZUNIONSTORE,
         });
 
         /// <summary>
@@ -233,6 +247,19 @@ namespace StackExchange.Redis
         private static RedisCommand[]? s_AllCommands;
 
         private static ReadOnlySpan<RedisCommand> AllCommands => s_AllCommands ??= (RedisCommand[])Enum.GetValues(typeof(RedisCommand));
+
+        /// <summary>A map where only <paramref name="inclusions"/> are available (as named).</summary>
+        private static CommandMap CreateIncluding(HashSet<RedisCommand> inclusions)
+        {
+            var exclusions = new HashSet<RedisCommand>();
+            foreach (var command in AllCommands)
+            {
+                // NONE is the "no command" sentinel, not a command; left as every other map has it
+                if (command is not RedisCommand.NONE && !inclusions.Contains(command)) exclusions.Add(command);
+            }
+
+            return CreateImpl(null, exclusions);
+        }
 
         private static CommandMap CreateImpl(Dictionary<string, string?>? caseInsensitiveOverrides, HashSet<RedisCommand>? exclusions)
         {

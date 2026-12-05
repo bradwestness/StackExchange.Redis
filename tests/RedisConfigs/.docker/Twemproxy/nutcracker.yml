@@ -1,0 +1,13 @@
+# One pool in front of the primary at 6379. A single backend still exercises twemproxy's own command
+# handling (multi-key commands split per key, unsupported commands refused or the connection closed);
+# it does not exercise distribution across shards.
+redis_pool:
+  listen: 0.0.0.0:7016
+  hash: fnv1a_64
+  distribution: ketama
+  redis: true
+  auto_eject_hosts: false
+  server_retry_timeout: 2000
+  timeout: 3000
+  servers:
+    - redis:6379:1
