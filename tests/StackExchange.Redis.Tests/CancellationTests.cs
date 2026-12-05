@@ -12,17 +12,21 @@ public class CancellationTests(ITestOutputHelper output, SharedConnectionFixture
     [Fact]
     public async Task WithCancellation_CancelledToken_ThrowsOperationCanceledException()
     {
-#if NETFRAMEWORK
-        Skip.UnlessLongRunning(); // unpredictable on netfx due to weak WaitAsync impl
-#endif
-
+        // through the API's own token, not Task.WaitAsync: WaitAsync returns an already-completed task as-is,
+        // and with inline sends a loopback SET can complete before it looks, so that version raced. A token
+        // cancelled before the call is refused without sending anything, which is also checkable
         await using var conn = Create();
         var db = conn.GetDatabase();
+        RedisKey key = Me();
+        await db.KeyDeleteAsync(key);
 
         using var cts = new CancellationTokenSource();
-        cts.Cancel(); // Cancel immediately
+        cts.Cancel(); // Cancel immediately; not CancelAsync, as this project targets net481 too
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await db.StringSetAsync(Me(), "value").WaitAsync(cts.Token));
+        var oce = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            async () => await db.Strings.SetAsync(key, "value", cancellationToken: cts.Token));
+        Assert.Equal(cts.Token, oce.CancellationToken);
+        Assert.False(await db.KeyExistsAsync(key)); // never sent
     }
 
     private IInternalConnectionMultiplexer Create() => Create(syncTimeout: 10_000);

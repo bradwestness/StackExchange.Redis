@@ -73,9 +73,6 @@ Closed since the last update:
   across `src/` and `docs/` (44 more in `design/`, `notes/` and `tests/`) still say "the new core" / "old
   core" where there is now one. A wording pass to
   "the connection manager" (or just "the core") — noisy, so its own commit.
-- **`CancellationTests.WithCancellation_CancelledToken_ThrowsOperationCanceledException`** — a race in the
-  test itself: `Task.WaitAsync(token)` returns an already-completed task as-is, and with inline sends a
-  loopback SET can complete before `WaitAsync` looks. It should cancel through the API's own token.
 
 ### Watch (flakes, not yet reproducible)
 
@@ -183,6 +180,9 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-05: `CancellationTests.WithCancellation_CancelledToken_...` no longer races.** It cancels through
+  `Strings.SetAsync`'s own token instead of `Task.WaitAsync`, and also pins that a pre-cancelled call is never
+  sent (the key stays absent); the net481 skip that only existed for `WaitAsync` is gone.
 - **2026-12-05: `MaintenanceOptInServerTests.SequenceIdsAdvanceAndCanBeRepeated` fixed; it was not ordering.**
   The class connected under the suite's default protocol (RESP2) and then sent push frames, which a RESP2
   connection reads as an unsolicited reply ("A reply arrived with no operation pending") and drops; the replay
