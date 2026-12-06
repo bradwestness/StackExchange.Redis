@@ -290,6 +290,12 @@ jobs:
             }
           }
           exit $exitCode
+      - name: RESPite.Tests (net481)
+        # Ubuntu runs RESPite.Tests on net10.0; this is the only place .NET Framework sees them, and the
+        # framework's encoders and decoders genuinely differ from the modern runtime's
+        timeout-minutes: 10
+        if: success() || failure()
+        run: dotnet test --project tests/RESPite.Tests/RESPite.Tests.csproj --no-build -c Release -f net481 --results-directory ./test-results/ --report-trx --report-github --report-github-summary-include-passed false --report-github-summary-include-skipped false
       - uses: dorny/test-reporter@v3
         continue-on-error: true
         if: success() || failure()

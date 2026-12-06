@@ -1206,6 +1206,53 @@ public class RespReaderTests(ITestOutputHelper logger)
         Assert.Equal('\0', target[2]); // untouched, not half a pair
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CopyToChars_NeverWritesPastWhatItReports(bool chunkPerByte)
+    {
+        // every target length, over a mix of one-, two-, three- and four-byte characters: whatever is
+        // reported is exactly the longest whole-character prefix that fits, and nothing past it is touched -
+        // .NET Framework's decoder writes half a pair it then reports as unwritten, unless kept from it
+        const string Text = "aé\U0001F600€\U0001F600\U0001F600bé\U0001F600";
+        var body = Encoding.UTF8.GetBytes(Text);
+        var payload = Encoding.ASCII.GetBytes($"${body.Length}\r\n").Concat(body).Concat("\r\n"u8.ToArray()).ToArray();
+
+        for (int length = 1; length <= Text.Length + 2; length++)
+        {
+            ReadOnlySequence<byte> sequence;
+            if (chunkPerByte)
+            {
+                Segment head = new(new(payload, 0, 1), null), tail = head;
+                for (int i = 1; i < payload.Length; i++) tail = new(new(payload, i, 1), tail);
+                sequence = new(head, 0, tail, 1);
+            }
+            else
+            {
+                sequence = new(payload);
+            }
+
+            var reader = new RespReader(sequence);
+            reader.MoveNext(RespPrefix.BulkString);
+
+            var expected = 0;
+            while (expected < Text.Length)
+            {
+                var width = char.IsHighSurrogate(Text[expected]) ? 2 : 1;
+                if (expected + width > length) break;
+                expected += width;
+            }
+
+            var target = new char[length];
+            target.AsSpan().Fill('#');
+            var written = reader.CopyTo(target);
+
+            Assert.Equal(expected, written);
+            Assert.Equal(Text.Substring(0, expected), new string(target, 0, written));
+            Assert.Equal(new string('#', length - written), new string(target, written, length - written));
+        }
+    }
+
     [Fact]
     public void CopyToChars_HonoursAnExplicitEncoding()
     {

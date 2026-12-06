@@ -1996,9 +1996,15 @@ public ref partial struct RespReader
             // while there was still room for it
             while (!bytes.IsEmpty)
             {
-                if (target.Length >= headroom)
+                // Direct decoding keeps back the target's last char. .NET Framework's decoder writes the
+                // high half of a surrogate pair BEFORE finding the low half will not fit, and then reports
+                // it as unwritten - so it is left in the caller's buffer, one past the reported count. Held
+                // back, a pair cut off at the end of the region always has two chars left (that slot and
+                // the reserved one), which the tail below overwrites with the whole pair; and the region is
+                // never shorter than headroom, so every call can produce at least one character.
+                if (target.Length > headroom)
                 {
-                    decoder.Convert(bytes, target, flush: false, out var used, out var chars, out _);
+                    decoder.Convert(bytes, target.Slice(0, target.Length - 1), flush: false, out var used, out var chars, out _);
                     bytes = bytes.Slice(used);
                     target = target.Slice(chars);
                     written += chars;
@@ -2017,9 +2023,9 @@ public ref partial struct RespReader
         // replacement character rather than silently dropping it
         while (!target.IsEmpty)
         {
-            if (target.Length >= headroom)
+            if (target.Length > headroom) // the same held-back char as above, for the same reason
             {
-                decoder.Convert(default, target, flush: true, out _, out var chars, out var done);
+                decoder.Convert(default, target.Slice(0, target.Length - 1), flush: true, out _, out var chars, out var done);
                 written += chars;
                 target = target.Slice(chars);
                 if (done || chars == 0) break;

@@ -186,6 +186,13 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-06: CI runs `RESPite.Tests` on .NET Framework.** Ubuntu ran them on net10.0 only, and the Windows
+  job ran only `StackExchange.Redis.Tests`, so net481 never saw them - and one was failing there unnoticed:
+  `RespReader.CopyTo(Span<char>)` could leave the high half of a surrogate pair in the caller's buffer one
+  past the count it returned, because the framework's decoder writes it before finding the low half will not
+  fit. Direct decoding now holds back the target's last char, so a cut-off pair always lands in the tail,
+  which takes whole characters only. Pinned by `RespReaderTests.CopyToChars_NeverWritesPastWhatItReports`
+  (every target length, contiguous and chunk-per-byte).
 - **2026-12-05: background connection work no longer reports ordinary closures as `InternalError`.** Five
   fire-and-forget catch-alls in `RespConnectionManager` (the subscription and interactive re-dials, the
   connect loop, the configuration-channel subscribes) announced a refused or killed connection as an
@@ -197,8 +204,7 @@ Newest first; closed entries are deleted (this file's git history holds them).
   the drain sat in a dead connection's queue, never answered or failed, and invisible to the heartbeat (which
   times out the replacement) - found by `OrdinaryClosureTests` as a writer waiting out the 2-minute test
   backstop. `Stage` now re-checks closed after enqueueing and fails what is left, as `Park` already did.
-  Pinned in `RespConnectionTests.ACloseThatRacesASendStillFailsTheRequest` - but note `RESPite.Tests` is not
-  in CI's `dotnet test` (only `StackExchange.Redis.Tests` is), so that pin runs locally only.
+  Pinned in `RespConnectionTests.ACloseThatRacesASendStillFailsTheRequest`.
 - **2026-12-05: `CancellationTests.WithCancellation_CancelledToken_...` no longer races.** It cancels through
   `Strings.SetAsync`'s own token instead of `Task.WaitAsync`, and also pins that a pre-cancelled call is never
   sent (the key stays absent); the net481 skip that only existed for `WaitAsync` is gone.
