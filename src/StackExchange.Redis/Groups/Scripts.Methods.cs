@@ -570,12 +570,12 @@ public static partial class Scripts
     /// about what the server will accept, not about what the caller asked for.
     /// </remarks>
     internal static RedisCommand ForReadOnlyScript(CommandMap map, RedisCommand readOnlyCommand, ref CommandFlags flags)
-        {
+    {
         // both, for the same reason CanUseReadOnlyScripts wants both: hash-vs-script is decided later
         if (map.IsAvailable(RedisCommand.EVAL_RO) && map.IsAvailable(RedisCommand.EVALSHA_RO))
         {
             return readOnlyCommand;
-    }
+        }
 
         flags = flags.WithRetryCategory(CommandFlags.CommandRetryReadOnly);
         return readOnlyCommand == RedisCommand.EVALSHA_RO ? RedisCommand.EVALSHA : RedisCommand.EVAL;

@@ -186,6 +186,9 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-07: a multi-segment raw reply is copied once.** `RespPayloadOperation.ParseFrame` linearized a
+  frame that straddles buffer segments into a scratch array and then copied it again into the payload;
+  `RespPayload.Create(in ReadOnlySequence<byte>)` copies it straight in. From #3364.
 - **2026-12-06: CI runs `RESPite.Tests` on .NET Framework.** Ubuntu ran them on net10.0 only, and the Windows
   job ran only `StackExchange.Redis.Tests`, so net481 never saw them - and one was failing there unnoticed:
   `RespReader.CopyTo(Span<char>)` could leave the high half of a surrogate pair in the caller's buffer one

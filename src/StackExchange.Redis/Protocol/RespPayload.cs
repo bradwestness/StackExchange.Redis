@@ -70,6 +70,21 @@ namespace StackExchange.Redis.Protocol
             return new RespPayload(RefCountedBuffer.Adopt(buffer, buffer.Length), 0, value.Length);
         }
 
+        /// <summary>Copy a multi-segment response body into a pooled blob, with one reference held by the caller.</summary>
+        /// <param name="value">The bytes to cache.</param>
+        /// <remarks>
+        /// The <see cref="Create(ReadOnlySpan{byte})"/> twin for a frame that straddles buffer segments: copied
+        /// once, straight into the payload's buffer, rather than linearized into a scratch array and then
+        /// copied again.
+        /// </remarks>
+        internal static RespPayload Create(in ReadOnlySequence<byte> value)
+        {
+            var length = checked((int)value.Length);
+            var buffer = ArrayPool<byte>.Shared.Rent(Math.Max(1, length));
+            value.CopyTo(buffer);
+            return new RespPayload(RefCountedBuffer.Adopt(buffer, buffer.Length), 0, length);
+        }
+
         /// <summary>
         /// Copy a reply into an array of its own that is <b>never</b> returned to a pool, so the GC - not a count -
         /// decides when it goes.

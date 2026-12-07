@@ -784,19 +784,7 @@ namespace StackExchange.Redis
         }
 
         protected override RespPayload ParseFrame(in ReadOnlySequence<byte> frame)
-        {
-            var length = checked((int)frame.Length);
-            var buffer = ArrayPool<byte>.Shared.Rent(length);
-            try
-            {
-                frame.CopyTo(buffer);
-                return Stamp(RespPayload.Create(new ReadOnlySpan<byte>(buffer, 0, length)));
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buffer);
-            }
-        }
+            => Stamp(RespPayload.Create(in frame)); // one copy, straight into the payload's own buffer
 
         /// <summary>Await and throw away an operation's reply, so it recycles.</summary>
         /// <param name="operation">The operation to drain.</param>
