@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -53,6 +53,22 @@ public sealed class InProcessSentinelServer : InProcessTestServer
 
     /// <summary>How many times a client has asked this sentinel for the primary.</summary>
     public int PrimaryQueries => Volatile.Read(ref _primaryQueries);
+
+    public Func<Task>? BeforePrimaryReplyAsync { get; set; }
+
+    protected override ValueTask ClientPauseAsync(RedisClient client, in RedisRequest request)
+    {
+        var pause = base.ClientPauseAsync(client, request);
+        var hook = request.Count > 1 && request.KnownCommand == RedisCommand.SENTINEL
+            && request.GetString(1).ToLowerInvariant() is "master" or "get-master-addr-by-name" ? BeforePrimaryReplyAsync : null;
+        return hook is null ? pause : new ValueTask(AwaitPausedReplyAsync(hook, pause));
+
+        static async Task AwaitPausedReplyAsync(Func<Task> hook, ValueTask pause)
+        {
+            await hook();
+            await pause;
+        }
+    }
 
     [RedisCommand(3, nameof(RedisCommand.SENTINEL), "get-master-addr-by-name", LockFree = true)]
     private TypedRedisValue SentinelGetMasterAddrByName(RedisClient client, in RedisRequest request)
