@@ -1377,6 +1377,36 @@ namespace StackExchange.Redis
             return executor.SendTypedAsync(request.Detach(flags, prefix), handler, cancellationToken);
         }
 
+        /// <summary>EXPERIMENT ("reserve"): send a rendered frame WITHOUT consuming it; the caller keeps and disposes it.</summary>
+        /// <remarks>
+        /// No cache participation (the experiment measures the uncached send). An executor that copies the
+        /// request during the call is lent the frame's bytes; anything else gets a copy of its own, because it
+        /// may read the request after this returns, and the caller is free to dispose the frame then.
+        /// </remarks>
+        /// <typeparam name="TResult">What the handler makes of the reply.</typeparam>
+        /// <param name="context">The context to send through.</param>
+        /// <param name="request">The rendered frame; not consumed.</param>
+        /// <param name="flags">The request's flags.</param>
+        /// <param name="handler">Parses the reply.</param>
+        /// <param name="cancellationToken">Cancels the send.</param>
+        /// <returns>The parsed reply.</returns>
+        internal static ValueTask<TResult> SendReservedAsync<TResult>(
+            this RespContext context,
+            in RespRequestFrame request,
+            CommandFlags flags = CommandFlags.None,
+            IRespHandler<TResult>? handler = null,
+            CancellationToken cancellationToken = default)
+        {
+            handler ??= RespHandlers.Inbuilt<TResult>.Require();
+            flags = flags.WithDefaultCategory(request.Command);
+            var executor = context.Executor ?? throw new InvalidOperationException("No executor is configured on this context.");
+            var prefix = UncachedPrefix(executor, context.Cache, flags);
+            var lent = request.AsLookupKey(flags, prefix);
+            return executor.CopiesRequestOnSend && typeof(TResult) != typeof(RespPayload)
+                ? executor.SendTypedAsync(lent, handler, cancellationToken)
+                : executor.SendTypedAsync(lent.CopyForCacheKey(), handler, cancellationToken);
+        }
+
         /// <summary>
         /// The frame to write ahead of a request that is going to the server <b>uncached</b>, or null.
         /// </summary>
