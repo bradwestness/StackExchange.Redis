@@ -191,13 +191,14 @@ namespace StackExchange.Redis.Server
                 case TransactionState.WatchHopeful:
                     if (_watching.Contains(new(database, key)))
                     {
+                        // only a *watched* key dooms the transaction; any other write leaves the queue alone
+                        if (_transactionState is TransactionState.MultiHopeful) _transaction?.Clear();
                         _transactionState = failureState;
                         _watching.Clear();
                     }
                     break;
                 case TransactionState.MultiHopeful:
                     failureState = TransactionState.MultiDoomedByTouch;
-                    _transaction?.Clear();
                     goto case TransactionState.WatchHopeful;
             }
         }

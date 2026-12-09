@@ -641,7 +641,11 @@ namespace StackExchange.Redis
                     StartBacklogProcessor();
                 }
 
-                if (ConnectionType == ConnectionType.Interactive) ServerEndPoint.CheckInfoReplication();
+                // We are on the read loop here (inside the handshake's tracer reply), so this write must never wait for
+                // the write lock: a caller can hold that lock while waiting for replies that only this reader can
+                // deliver - a conditional transaction sent as soon as the connect returns - and both would then sit
+                // there until the timeout (#3348). If the lock is free this still writes inline, as before.
+                if (ConnectionType == ConnectionType.Interactive) ServerEndPoint.CheckInfoReplicationWithoutBlocking();
             }
             else
             {

@@ -1251,6 +1251,21 @@ namespace StackExchange.Redis
             return false;
         }
 
+        /// <summary>
+        /// Issues <c>INFO replication</c> without ever blocking the calling thread on the write lock: it is written
+        /// inline if the lock is free, and otherwise once the lock is released. For callers on the read loop, which
+        /// must not wait for a writer that may itself be waiting for replies (see <see cref="CheckInfoReplication"/>
+        /// for the blocking form, which is only safe off the read loop).
+        /// </summary>
+        internal void CheckInfoReplicationWithoutBlocking()
+        {
+            var pending = CheckInfoReplicationAsync();
+            if (!pending.IsCompletedSuccessfully)
+            {
+                pending.AsTask().RedisFireAndForget();
+            }
+        }
+
         internal async ValueTask<bool> CheckInfoReplicationAsync()
         {
             if (!version.IsAtLeast(RedisFeatures.v2_8_0) || !Multiplexer.CommandMap.IsAvailable(RedisCommand.INFO)
