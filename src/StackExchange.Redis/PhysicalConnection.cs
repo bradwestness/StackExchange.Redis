@@ -1029,6 +1029,7 @@ namespace StackExchange.Redis
             syncTimeoutDetected = 0;
             var now = Environment.TickCount;
             Interlocked.Exchange(ref lastBeatTickCount, now);
+            bool handshakeTimedOut = false;
 
             lock (_writtenAwaitingResponse)
             {
@@ -1066,8 +1067,9 @@ namespace StackExchange.Redis
                                 if (msg.IsHandshakeCompletion)
                                 {
                                     // Critical handshake validation timed out; note that this doesn't have a result-box,
-                                    // so doesn't get timed out via the async path above.
-                                    Shutdown(ConnectionFailureType.UnableToConnect);
+                                    // so doesn't get timed out via the async path above. Defer Shutdown() until after
+                                    // releasing _writtenAwaitingResponse to avoid lock-order inversion with servers.
+                                    handshakeTimedOut = true;
                                 }
                             }
                         }
@@ -1082,6 +1084,11 @@ namespace StackExchange.Redis
                         // perspective, and set a flag on the message so we don't keep doing it
                     }
                 }
+            }
+
+            if (handshakeTimedOut)
+            {
+                Shutdown(ConnectionFailureType.UnableToConnect);
             }
 
             // backstop for a tripped circuit-breaker: normally the trip worker actuates the teardown, but
