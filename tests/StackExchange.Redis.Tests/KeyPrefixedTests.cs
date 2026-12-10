@@ -608,6 +608,29 @@ namespace StackExchange.Redis.Tests
             await mock.Received().ScriptEvaluateAsync(script: "script", keys: IsKeys("prefix:a", "prefix:b"), values: values, flags: CommandFlags.None);
         }
 
+        // the read-only forms must stay read-only through the prefix: forwarding to ScriptEvaluateAsync sent
+        // EVAL/EVALSHA rather than the _RO commands, which also made the script primary-only
+        [Fact]
+        public async Task ScriptEvaluateReadOnlyAsync_1()
+        {
+            byte[] hash = Array.Empty<byte>();
+            RedisValue[] values = Array.Empty<RedisValue>();
+            RedisKey[] keys = ["a", "b"];
+            await prefixed.ScriptEvaluateReadOnlyAsync(hash, keys, values, CommandFlags.PreferReplica);
+            await mock.Received().ScriptEvaluateReadOnlyAsync(hash, IsKeys("prefix:a", "prefix:b"), values, CommandFlags.PreferReplica);
+            await mock.DidNotReceiveWithAnyArgs().ScriptEvaluateAsync(hash, default, default, default);
+        }
+
+        [Fact]
+        public async Task ScriptEvaluateReadOnlyAsync_2()
+        {
+            RedisValue[] values = Array.Empty<RedisValue>();
+            RedisKey[] keys = ["a", "b"];
+            await prefixed.ScriptEvaluateReadOnlyAsync("script", keys, values, CommandFlags.PreferReplica);
+            await mock.Received().ScriptEvaluateReadOnlyAsync(script: "script", keys: IsKeys("prefix:a", "prefix:b"), values: values, flags: CommandFlags.PreferReplica);
+            await mock.DidNotReceiveWithAnyArgs().ScriptEvaluateAsync(script: "script", keys: default, values: default, flags: default);
+        }
+
         [Fact]
         public async Task SetAddAsync_1()
         {
