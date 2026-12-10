@@ -181,6 +181,10 @@ Closed since the last update:
   `SEREDIS_DEDICATEDTHREADS=1` on RC2 gives 758k (.NET 10 dedicated: 798k). The Redis-free repro splits its
   −36% about 1/3 IO hop, 2/3 caller continuations. Next: dedicated reader (+writer) by default on net11+,
   with a cap for wide clusters; 1 caller costs −7% ops but less CPU per op.
+- **RESP over gRPC (experiment, not shipped):** `src/StackExchange.Redis.Grpc`, on the `DuplexTransport` seam,
+  with a toy server in `KestrelRedisServer`. One duplex call per connection, `bytes payload = 1`. Numbers and
+  gaps are in its readme. Found on the way: plain TCP at 8KiB x 64 callers against the toy server has a 15ms p99
+  (60k ops/s, where TLS gets 153k), on Windows loopback; repeatable, unexplained.
 
 ## Status
 

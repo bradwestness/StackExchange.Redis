@@ -1,6 +1,7 @@
 ﻿using System.Net;
 using KestrelRedisServer;
 using Microsoft.AspNetCore.Connections;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using StackExchange.Redis;
 using StackExchange.Redis.Server;
 
@@ -21,10 +22,24 @@ server.Migrate("key", ep);
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<RedisServer>(server);
+builder.Services.AddRespGrpc();
 builder.WebHost.ConfigureKestrel(options =>
 {
     // HTTP 5000 (test/debug API only)
     options.ListenLocalhost(5000);
+
+    // RESP over gRPC (experimental), without TLS; a cleartext port cannot negotiate, so it is HTTP/2 only
+    options.ListenLocalhost(5001, listen => listen.Protocols = HttpProtocols.Http2);
+
+    // and with TLS, using the development certificate: HTTP/2, or HTTP/3 where the platform has QUIC
+    if (args.Contains("--grpc-tls"))
+    {
+        options.ListenLocalhost(5002, listen =>
+        {
+            listen.Protocols = HttpProtocols.Http2 | HttpProtocols.Http3;
+            listen.UseHttps();
+        });
+    }
 
     // this is the core of using Kestrel to create a TCP server
     // TCP 6379
@@ -60,8 +75,10 @@ _ = server.Shutdown.ContinueWith(
     },
     app.Services);
 
+app.MapGrpcService<RespGrpcService>();
+
 // add debug route
-app.Run(context => context.Response.WriteAsync(server.GetStats()));
+app.MapFallback(context => context.Response.WriteAsync(server.GetStats()));
 
 // run the server
 await app.RunAsync();

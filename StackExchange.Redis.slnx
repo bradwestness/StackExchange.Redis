@@ -27,6 +27,7 @@
     <File Path="src/Directory.Build.props" />
     <Project Path="src/RESPite.Benchmark/RESPite.Benchmark.csproj" />
     <Project Path="src/RESPite/RESPite.csproj" />
+    <Project Path="src/StackExchange.Redis.Grpc/StackExchange.Redis.Grpc.csproj" />
     <Project Path="src/StackExchange.Redis/StackExchange.Redis.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -42,9 +43,11 @@
     <Project Path="tests/StackExchange.Redis.Benchmarks/StackExchange.Redis.Benchmarks.csproj" />
     <Project Path="tests/StackExchange.Redis.Build.Tests/StackExchange.Redis.Build.Tests.csproj" />
     <Project Path="tests/StackExchange.Redis.FaultInjector.Tests/StackExchange.Redis.FaultInjector.Tests.csproj" />
+    <Project Path="tests/StackExchange.Redis.Grpc.Tests/StackExchange.Redis.Grpc.Tests.csproj" />
     <Project Path="tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj" />
   </Folder>
   <Folder Name="/toys/">
+    <Project Path="toys/GrpcBench/GrpcBench.csproj" />
     <Project Path="toys/KestrelRedisServer/KestrelRedisServer.csproj" />
     <Project Path="toys/OpBench/OpBench.csproj" />
     <Project Path="toys/StackExchange.Redis.Server/StackExchange.Redis.Server.csproj" />

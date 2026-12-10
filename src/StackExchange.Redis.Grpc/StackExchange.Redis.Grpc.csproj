@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- duplex gRPC needs real HTTP/2 from the platform, so there is no down-level story worth having here -->
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <SignAssembly>true</SignAssembly>
+    <Description>Experimental: RESP over a duplex gRPC call, for StackExchange.Redis</Description>
+    <!-- an experiment, NOT a product: the release job packs everything packable under src/ -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\StackExchange.Redis\StackExchange.Redis.csproj" />
+    <ProjectReference Include="..\RESPite\RESPite.csproj" />
+    <PackageReference Include="Grpc.Net.Client" />
+    <InternalsVisibleTo Include="StackExchange.Redis.Grpc.Tests" />
+    <AdditionalFiles Include="PublicAPI/PublicAPI.*.txt" />
+  </ItemGroup>
+</Project>

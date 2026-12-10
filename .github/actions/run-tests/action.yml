@@ -112,6 +112,19 @@ runs:
         --report-github-summary-include-passed false
         --report-github-summary-include-skipped false
 
+    # the experimental gRPC transport, against the toy server in-process
+    - name: StackExchange.Redis.Grpc.Tests
+      shell: bash
+      run: >-
+        dotnet test --project tests/StackExchange.Redis.Grpc.Tests/StackExchange.Redis.Grpc.Tests.csproj
+        --no-build
+        -c Release
+        --results-directory ./test-results/
+        --report-trx
+        --report-github
+        --report-github-summary-include-passed false
+        --report-github-summary-include-skipped false
+
     - uses: dorny/test-reporter@v3
       continue-on-error: true
       if: success() || failure()

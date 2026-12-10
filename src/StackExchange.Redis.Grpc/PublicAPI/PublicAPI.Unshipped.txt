@@ -1,0 +1,11 @@
+#nullable enable
+[SER009]StackExchange.Redis.Grpc.GrpcTunnel
+[SER009]StackExchange.Redis.Grpc.GrpcTunnel.GrpcTunnel() -> void
+[SER009]StackExchange.Redis.Grpc.GrpcTunnel.GrpcTunnel(System.Uri! gateway) -> void
+[SER009]StackExchange.Redis.Grpc.GrpcTunnel.Gateway.get -> System.Uri?
+[SER009]StackExchange.Redis.Grpc.GrpcTunnel.HttpVersion.get -> System.Version!
+[SER009]StackExchange.Redis.Grpc.GrpcTunnel.HttpVersion.init -> void
+[SER009]StackExchange.Redis.Grpc.GrpcTunnel.ConfigureChannel.get -> System.Action<Grpc.Net.Client.GrpcChannelOptions!>?
+[SER009]StackExchange.Redis.Grpc.GrpcTunnel.ConfigureChannel.init -> void
+[SER009]override StackExchange.Redis.Grpc.GrpcTunnel.ToString() -> string!
+[SER009]override StackExchange.Redis.Grpc.GrpcTunnel.ConnectTransportAsync(System.Net.EndPoint! endpoint, StackExchange.Redis.ConnectionType connectionType, StackExchange.Redis.Configuration.TlsOptions tls, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<RESPite.Transports.DuplexTransport?>

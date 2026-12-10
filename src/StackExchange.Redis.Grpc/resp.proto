@@ -1,0 +1,26 @@
+// The wire contract for RESP-over-gRPC. Documentation, and the starting point for other languages: the .NET
+// code does not compile this file, because the one message is simple enough to marshal by hand (RespGrpc.cs)
+// and doing so avoids both the Google.Protobuf dependency and a copy per chunk.
+syntax = "proto3";
+
+package resp.v1alpha;
+
+service Resp {
+  // One call IS one Redis connection: the same lifetime, the same ordering, the same connection state
+  // (AUTH, SELECT, HELLO, SUBSCRIBE, MULTI...). Either side ending the call is the connection closing.
+  //
+  // The server MUST send its response headers as soon as it accepts the call, rather than with its first
+  // message: RESP clients speak first, and this is how they know they are connected.
+  //
+  // Request metadata:
+  //   resp-endpoint (optional): the "host:port" of the Redis node wanted, when the address dialled is a
+  //   gateway in front of several. A server that does not know that node fails the call with NOT_FOUND; it
+  //   must not dial whatever it is handed.
+  rpc Connect (stream Chunk) returns (stream Chunk);
+}
+
+message Chunk {
+  // The next bytes of the RESP stream. Chunk boundaries mean NOTHING: a chunk may hold many RESP frames, or a
+  // fragment of one. Senders keep these at or below 64KiB; an empty payload is legal, and ignored.
+  bytes payload = 1;
+}
