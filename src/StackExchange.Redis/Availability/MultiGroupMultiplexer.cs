@@ -702,6 +702,8 @@ namespace StackExchange.Redis
                         continue;
                     }
 
+                    // Best-effort guard against a concurrent Dispose landing before OnConnectionChanged;
+                    // SelectPreferredGroup also bails on _disposed.
                     var delta = members[i].UpdateState(result, GetFailbackFailureCutoff(members[i]));
                     if (delta != GroupConnectionChangedEventArgs.ChangeType.Unknown)
                     {
@@ -721,8 +723,6 @@ namespace StackExchange.Redis
             // timeout, leaves the member ineligible; none of it marks a member unhealthy.
             private async Task RunFailbackChecksAsync(ConnectionGroupMember[] members)
             {
-                if (_disposed) return;
-
                 // a provisional active member (chosen by the liveness fallback) is still checked, so that it can
                 // stop being provisional once it has caught up; a normal active member is not
                 var active = _activeStub.Active;
@@ -855,15 +855,10 @@ namespace StackExchange.Redis
             }
 
             private readonly CancellationTokenSource _pollCancellation = new();
-            private int _pollDisposed;
 
             private List<ConnectionMultiplexer> DropAll()
             {
-                if (Interlocked.Exchange(ref _pollDisposed, 1) == 0)
-                {
-                    _pollCancellation.Cancel(); // stop the polling loop promptly
-                    _pollCancellation.Dispose();
-                }
+                _pollCancellation.Cancel(); // stop the polling loop promptly (idempotent)
                 SetActive(null);
                 var members = Interlocked.Exchange(ref _members, []);
                 if (members.Length is 0) return [];
@@ -1559,6 +1554,7 @@ namespace StackExchange.Redis
                     throw new ObjectDisposedException(ToString());
                 }
 
+                // Best-effort guard above against concurrent Dispose; SelectPreferredGroup also bails on _disposed.
                 OnConnectionChanged(GroupConnectionChangedEventArgs.ChangeType.Added, member);
                 SelectPreferredGroup();
 

@@ -439,7 +439,7 @@ public class BasicMultiGroupTests(ITestOutputHelper log)
             ProbeCount = 1,
             Probe = new GatedProbe(_ =>
             {
-                if (System.Threading.Interlocked.Increment(ref calls) == 1)
+                if (Interlocked.Increment(ref calls) == 1)
                 {
                     return Task.FromResult(HealthCheckResult.Healthy);
                 }
@@ -461,29 +461,26 @@ public class BasicMultiGroupTests(ITestOutputHelper log)
         int eventsAfterDispose = 0;
         conn.ConnectionChanged += (_, _) =>
         {
-            if (Volatile.Read(ref disposed)) System.Threading.Interlocked.Increment(ref eventsAfterDispose);
+            if (Volatile.Read(ref disposed)) Interlocked.Increment(ref eventsAfterDispose);
         };
 
         var addTask = conn.AddAsync(addedMember);
         await WaitWithTimeoutAsync(m1Entered.Task, TimeSpan.FromSeconds(5));
+        var addedMuxer = addedMember.Multiplexer;
 
         await conn.DisposeAsync();
         Volatile.Write(ref disposed, true);
         m1Release.TrySetResult(HealthCheckResult.Healthy);
 
-        try
-        {
-            await WaitWithTimeoutAsync(addTask, TimeSpan.FromSeconds(5));
-        }
-        catch (ObjectDisposedException)
-        {
-        }
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => WaitWithTimeoutAsync(addTask, TimeSpan.FromSeconds(5)));
 
         // Allow any worker-queued ConnectionChanged callback to run.
         await Task.Delay(50, TestContext.Current.CancellationToken);
 
         Assert.Equal(0, Volatile.Read(ref eventsAfterDispose));
         Assert.Equal(0, conn.GetMembers().Length);
+        Assert.Null(addedMember.ClearMultiplexer());
+        Assert.True(addedMuxer.IsDisposed);
     }
 
     [Fact]
@@ -499,7 +496,7 @@ public class BasicMultiGroupTests(ITestOutputHelper log)
             ProbeCount = 1,
             Probe = new GatedProbe(_ =>
             {
-                if (System.Threading.Interlocked.Increment(ref calls) == 1)
+                if (Interlocked.Increment(ref calls) == 1)
                 {
                     return Task.FromResult(HealthCheckResult.Healthy);
                 }
@@ -521,7 +518,7 @@ public class BasicMultiGroupTests(ITestOutputHelper log)
         int eventsAfterDispose = 0;
         conn.ConnectionChanged += (_, _) =>
         {
-            if (Volatile.Read(ref disposed)) System.Threading.Interlocked.Increment(ref eventsAfterDispose);
+            if (Volatile.Read(ref disposed)) Interlocked.Increment(ref eventsAfterDispose);
         };
 
         var checkTask = typed.RunHealthCheckAsync();
@@ -550,7 +547,7 @@ public class BasicMultiGroupTests(ITestOutputHelper log)
             ProbeCount = 1,
             Probe = new GatedProbe(_ =>
             {
-                if (System.Threading.Interlocked.Increment(ref calls) <= 2)
+                if (Interlocked.Increment(ref calls) <= 2)
                 {
                     return Task.FromResult(HealthCheckResult.Healthy);
                 }
