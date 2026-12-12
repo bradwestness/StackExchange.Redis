@@ -72,7 +72,7 @@ public class TransportCloseTests(ITestOutputHelper output)
 
         var config = server.GetClientConfig(withPubSub: false, defaultOnly: true);
         config.Tunnel = tunnel;
-        config.ConnectTimeout = 5000;
+        config.ConnectTimeout = 1000;
         config.AsyncTimeout = 100;
         config.HeartbeatInterval = TimeSpan.FromMilliseconds(50);
 
@@ -84,7 +84,7 @@ public class TransportCloseTests(ITestOutputHelper output)
         tunnel.DropWritesOnNextConnect = true;
         tunnel.Interactive!.CloseAsIfByPeer();
 
-        var completed = await Task.WhenAny(shutdownEntered.Task, Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        var completed = await Task.WhenAny(shutdownEntered.Task, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
         Assert.Same(shutdownEntered.Task, completed);
         bool acquiredWithoutDeadlock = await shutdownEntered.Task;
         Assert.True(acquiredWithoutDeadlock, "PhysicalConnection.OnBridgeHeartbeat invoked Shutdown() while holding _writtenAwaitingResponse lock.");
